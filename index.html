@@ -161,6 +161,36 @@
     .badge.pending { background: rgba(59, 130, 246, 0.16); color: var(--accent); }
     .badge.skipped { background: rgba(142, 160, 181, 0.16); color: var(--muted); }
 
+    .pad-bar {
+      display: none;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 14px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+      flex-shrink: 0;
+      flex-wrap: wrap;
+    }
+
+    .pad-bar.visible { display: flex; }
+
+    .pad-chip {
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid rgba(34, 197, 94, 0.45);
+      background: rgba(34, 197, 94, 0.12);
+      color: var(--ok);
+    }
+
+    .pad-chip.paused {
+      border-color: rgba(245, 158, 11, 0.45);
+      background: rgba(245, 158, 11, 0.12);
+      color: var(--warn);
+    }
+
     .stage {
       flex: 1;
       min-height: 0;
@@ -386,6 +416,8 @@
       </div>
     </div>
 
+    <div id="padBar" class="pad-bar"></div>
+
     <main id="stage" class="stage">
       <div id="emptyState" class="empty-state">
         <h2>等待电脑端截图</h2>
@@ -420,6 +452,7 @@
     const pushNowBtn = document.getElementById("pushNowBtn");
     const apkBtn = document.getElementById("apkBtn");
     const padAppHint = document.getElementById("padAppHint");
+    const padBar = document.getElementById("padBar");
     const localSecretBox = document.getElementById("localSecretBox");
     const pairCodeText = document.getElementById("pairCodeText");
     const resetPairBtn = document.getElementById("resetPairBtn");
@@ -487,6 +520,34 @@
       } else {
         padAppHint.textContent = "在平板点「下载平板 App」安装";
         padAppHint.style.color = "var(--muted)";
+      }
+
+      const padClients = Array.isArray(appState.pad_clients) ? appState.pad_clients : [];
+      padBar.innerHTML = "";
+      if (padClients.length > 0) {
+        padBar.classList.add("visible");
+        const label = document.createElement("span");
+        label.style.color = "var(--muted)";
+        label.textContent = "已连接设备 (点击单独暂停/恢复)：";
+        padBar.appendChild(label);
+
+        for (const dev of padClients) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "pad-chip" + (dev.paused ? " paused" : "");
+          btn.textContent = `${dev.paused ? "⏸" : "●"} ${dev.device_name} (${dev.ip}) · ${dev.paused ? "已暂停" : "接收中"}`;
+          btn.addEventListener("click", async () => {
+            const res = await apiPost("/api/pad-toggle", { device_id: dev.device_id });
+            if (res.state) {
+              appState = res.state;
+              renderAppState();
+              showToast(`${dev.device_name}: ${dev.paused ? "已恢复接收" : "已单独暂停"}`);
+            }
+          });
+          padBar.appendChild(btn);
+        }
+      } else {
+        padBar.classList.remove("visible");
       }
 
       if (appState.pair_code) {

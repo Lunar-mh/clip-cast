@@ -41,6 +41,8 @@ IDM_SCAN = 1003
 IDM_PUSH_LATEST = 1004
 IDM_OPEN_WEB = 1005
 IDM_EXIT = 1006
+IDM_PAD_BASE = 1100
+IDM_PAD_MAX = 1120
 
 LRESULT = ctypes.c_ssize_t
 WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
@@ -211,6 +213,7 @@ class ClipCastTray:
         self,
         get_state: Callable[[], dict],
         on_toggle: Callable[[], None],
+        on_toggle_pad: Callable[[str], None],
         on_scan: Callable[[], None],
         on_push_latest: Callable[[], None],
         on_exit: Callable[[], None],
@@ -218,6 +221,7 @@ class ClipCastTray:
     ) -> None:
         self.get_state = get_state
         self.on_toggle = on_toggle
+        self.on_toggle_pad = on_toggle_pad
         self.on_scan = on_scan
         self.on_push_latest = on_push_latest
         self.on_exit = on_exit
@@ -228,6 +232,7 @@ class ClipCastTray:
         self._icon_on: wintypes.HICON = None
         self._icon_off: wintypes.HICON = None
         self._wndproc_ref = None
+        self._menu_pad_ids: dict[int, str] = {}
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._run_loop, daemon=True)
@@ -264,9 +269,22 @@ class ClipCastTray:
         if pair_code:
             user32.AppendMenuW(menu, MF_STRING | MF_GRAYED, IDM_STATUS, f"同Wi-Fi配对码: {pair_code}")
         user32.AppendMenuW(menu, MF_STRING | MF_GRAYED, IDM_STATUS, f"目标: {target}"[:60])
+
+        pad_clients = state.get("pad_clients") or []
+        self._menu_pad_ids = {}
+        if pad_clients:
+            user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
+            for idx, dev in enumerate(pad_clients[:20]):
+                cmd_id = IDM_PAD_BASE + idx
+                self._menu_pad_ids[cmd_id] = dev["device_id"]
+                paused = bool(dev.get("paused"))
+                flags = MF_STRING | (0 if paused else MF_CHECKED)
+                label = f"{dev.get('device_name', '设备')} ({'已暂停' if paused else '接收中'})"
+                user32.AppendMenuW(menu, flags, cmd_id, label[:58])
+
         user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
         toggle_flags = MF_STRING | (MF_CHECKED if enabled else 0)
-        user32.AppendMenuW(menu, toggle_flags, IDM_TOGGLE, "自动推送到平板 (开启)" if enabled else "自动推送到平板 (已暂停)")
+        user32.AppendMenuW(menu, toggle_flags, IDM_TOGGLE, "全局自动推送 (开启)" if enabled else "全局自动推送 (已暂停)")
         user32.AppendMenuW(menu, MF_STRING, IDM_PUSH_LATEST, "立即推送最新一张截图")
         user32.AppendMenuW(menu, MF_STRING, IDM_SCAN, "重新扫描平板 LocalSend")
         user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
@@ -325,6 +343,10 @@ class ClipCastTray:
                     webbrowser.open(self.console_url)
                 elif cmd == IDM_EXIT:
                     threading.Thread(target=self.on_exit, daemon=True).start()
+                elif IDM_PAD_BASE <= cmd <= IDM_PAD_MAX:
+                    dev_id = self._menu_pad_ids.get(cmd)
+                    if dev_id:
+                        threading.Thread(target=self.on_toggle_pad, args=(dev_id,), daemon=True).start()
                 return 0
             elif msg == WM_CLOSE:
                 user32.DestroyWindow(hwnd)

@@ -634,6 +634,13 @@ public class MainActivity extends Activity implements ClipCastService.StateListe
             toggleBtn.setText("停止接收");
             toggleBtn.setTextColor(Color.parseColor("#DC2626"));
             toggleBtn.setBackground(box(Color.parseColor("#FEE2E2"), 10, Color.parseColor("#FECACA")));
+        } else if (connected && ClipCastService.pausedByPc) {
+            statusPill.setText("⏸ 电脑已暂停本机");
+            statusPill.setTextColor(Color.parseColor("#B45309"));
+            statusPill.setBackground(box(Color.parseColor("#FEF3C7"), 99, Color.parseColor("#FDE68A")));
+            toggleBtn.setText("停止接收");
+            toggleBtn.setTextColor(Color.parseColor("#DC2626"));
+            toggleBtn.setBackground(box(Color.parseColor("#FEE2E2"), 10, Color.parseColor("#FECACA")));
         } else if (connected) {
             statusPill.setText("● 已连接电脑");
             statusPill.setTextColor(Color.parseColor("#15803D"));

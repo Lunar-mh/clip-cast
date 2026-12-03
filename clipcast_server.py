@@ -72,6 +72,17 @@ class ShotItem:
         return d
 
 
+@dataclass(eq=False)
+class Subscriber:
+    conn_id: str
+    q: queue.Queue[tuple[str, str]]
+    client_type: str = "web"      # web | pad_app
+    device_id: str = ""
+    device_name: str = ""
+    ip: str = ""
+    connected_at: str = ""
+
+
 def is_trusted_local(client_ip: str) -> bool:
     try:
         ip_obj = ipaddress.ip_address(client_ip)
@@ -176,7 +187,7 @@ class ShotStore:
         self._items: deque[ShotItem] = deque(maxlen=max_items)
         self._seq = 0
         self._last_hash: Optional[str] = None
-        self._subscribers: set[queue.Queue[tuple[str, str]]] = set()
+        self._subscribers: set[Subscriber] = set()
         self._cleanup_old_files()
 
     def _cleanup_old_files(self) -> None:
@@ -186,30 +197,63 @@ class ShotStore:
             except OSError:
                 pass
 
-    def subscribe(self) -> queue.Queue[tuple[str, str]]:
-        q: queue.Queue[tuple[str, str]] = queue.Queue(maxsize=64)
+    def subscribe(
+        self,
+        conn_id: str,
+        client_type: str = "web",
+        device_id: str = "",
+        device_name: str = "",
+        ip: str = "",
+    ) -> Subscriber:
+        sub = Subscriber(
+            conn_id=conn_id,
+            q=queue.Queue(maxsize=64),
+            client_type=client_type,
+            device_id=device_id,
+            device_name=device_name,
+            ip=ip,
+            connected_at=datetime.now().strftime("%H:%M:%S"),
+        )
         with self._lock:
-            self._subscribers.add(q)
-        return q
+            self._subscribers.add(sub)
+        return sub
 
-    def unsubscribe(self, q: queue.Queue[tuple[str, str]]) -> None:
+    def unsubscribe(self, sub: Subscriber) -> None:
         with self._lock:
-            self._subscribers.discard(q)
+            self._subscribers.discard(sub)
+
+    def get_pad_subscribers(self) -> list[Subscriber]:
+        with self._lock:
+            return [s for s in self._subscribers if s.client_type == "pad_app"]
 
     def broadcast(self, event_name: str, payload_obj: object) -> None:
         payload = json.dumps(payload_obj, ensure_ascii=False)
         with self._lock:
             self._broadcast_locked(event_name, payload)
 
-    def _broadcast_locked(self, event_name: str, payload: str) -> None:
-        dead: list[queue.Queue[tuple[str, str]]] = []
-        for q in self._subscribers:
+    def _broadcast_locked(
+        self,
+        event_name: str,
+        default_payload: str,
+        paused_device_ids: Optional[set[str]] = None,
+        override_skipped_payload: Optional[str] = None,
+    ) -> None:
+        dead: list[Subscriber] = []
+        for sub in self._subscribers:
+            msg_payload = default_payload
+            if (
+                override_skipped_payload is not None
+                and sub.client_type == "pad_app"
+                and paused_device_ids
+                and sub.device_id in paused_device_ids
+            ):
+                msg_payload = override_skipped_payload
             try:
-                q.put_nowait((event_name, payload))
+                sub.q.put_nowait((event_name, msg_payload))
             except queue.Full:
-                dead.append(q)
-        for q in dead:
-            self._subscribers.discard(q)
+                dead.append(sub)
+        for sub in dead:
+            self._subscribers.discard(sub)
 
     def add_image(
         self,
@@ -217,6 +261,7 @@ class ShotStore:
         source: str = "clipboard",
         push_status: str = "pending",
         push_message: str = "",
+        paused_device_ids: Optional[set[str]] = None,
     ) -> Optional[ShotItem]:
         if img.mode not in ("RGB", "RGBA"):
             img = img.convert("RGBA" if "A" in img.getbands() else "RGB")
@@ -259,7 +304,18 @@ class ShotStore:
                 push_message=push_message,
             )
             self._items.append(item)
-            self._broadcast_locked("shot", json.dumps(item.to_dict(), ensure_ascii=False))
+
+            default_d = item.to_dict()
+            skipped_d = dict(default_d)
+            skipped_d["push_status"] = "skipped"
+            skipped_d["push_message"] = "电脑端已暂停向此设备推送"
+
+            self._broadcast_locked(
+                "shot",
+                json.dumps(default_d, ensure_ascii=False),
+                paused_device_ids=paused_device_ids,
+                override_skipped_payload=json.dumps(skipped_d, ensure_ascii=False),
+            )
             return item
 
     def update_push_status(self, shot_id: str, status: str, message: str) -> Optional[ShotItem]:
@@ -314,11 +370,11 @@ class ClipCastController:
         self.last_target_ip: str = str(cfg.get("last_target_ip", ""))
         self.pair_code: str = str(cfg.get("pair_code") or f"{secrets.randbelow(900000) + 100000}")
         self.auth_token: str = str(cfg.get("auth_token") or secrets.token_urlsafe(24))
+        self.paused_device_ids: set[str] = set(str(x) for x in (cfg.get("paused_device_ids") or []) if x)
         self._save_config()
 
         self.devices: list[LocalSendDevice] = []
         self.scanning: bool = False
-        self.pad_app_clients: set[str] = set()
         self._pair_failures: dict[str, list[float]] = {}
 
     def _load_config(self) -> dict:
@@ -336,6 +392,7 @@ class ClipCastController:
             "last_target_ip": self.last_target_ip,
             "pair_code": self.pair_code,
             "auth_token": self.auth_token,
+            "paused_device_ids": sorted(self.paused_device_ids),
         }
         try:
             self.config_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -346,6 +403,42 @@ class ClipCastController:
         self.store.broadcast("state", self.get_state_dict(include_secret=False))
         if self.tray:
             self.tray.refresh()
+
+    def get_paused_device_ids_copy(self) -> set[str]:
+        with self._lock:
+            return set(self.paused_device_ids)
+
+    def get_pad_clients_summary(self) -> list[dict]:
+        subs = self.store.get_pad_subscribers()
+        paused = self.get_paused_device_ids_copy()
+        by_id: dict[str, dict] = {}
+        for s in subs:
+            key = s.device_id or s.conn_id
+            by_id[key] = {
+                "device_id": key,
+                "device_name": s.device_name or s.ip or "Android 设备",
+                "ip": s.ip,
+                "connected_at": s.connected_at,
+                "paused": key in paused,
+            }
+        return list(by_id.values())
+
+    def toggle_pad_device(self, device_id: str, paused: Optional[bool] = None) -> dict:
+        if not device_id:
+            return self.get_state_dict(include_secret=False)
+        with self._lock:
+            if paused is None:
+                if device_id in self.paused_device_ids:
+                    self.paused_device_ids.discard(device_id)
+                else:
+                    self.paused_device_ids.add(device_id)
+            elif paused:
+                self.paused_device_ids.add(device_id)
+            else:
+                self.paused_device_ids.discard(device_id)
+            self._save_config()
+        self._notify_state_changed()
+        return self.get_state_dict(include_secret=True)
 
     def reset_pairing(self) -> dict:
         with self._lock:
@@ -391,6 +484,9 @@ class ClipCastController:
 
     def get_state_dict(self, include_secret: bool = False) -> dict:
         lan_urls = [f"http://{ip}:{self.http_port}" for ip in get_local_lan_ips()]
+        pad_clients = self.get_pad_clients_summary()
+        active_pads = [p for p in pad_clients if not p["paused"]]
+
         with self._lock:
             selected = None
             if self.devices:
@@ -399,15 +495,17 @@ class ClipCastController:
                 if selected is None:
                     selected = self.devices[0]
             target_lbl = f"{selected.alias} ({selected.ip})" if selected else ""
-            if self.pad_app_clients:
-                target_lbl = f"ClipCast Pad ({len(self.pad_app_clients)}台在线)"
+            if pad_clients:
+                target_lbl = f"ClipCast Pad ({len(active_pads)}/{len(pad_clients)} 接收中)"
             d = {
                 "auto_push_enabled": self.auto_push_enabled,
                 "target_fingerprint": selected.fingerprint if selected else self.target_fingerprint,
                 "target_label": target_lbl,
                 "scanning": self.scanning,
-                "pad_app_connected": len(self.pad_app_clients) > 0,
-                "pad_app_count": len(self.pad_app_clients),
+                "pad_app_connected": len(pad_clients) > 0,
+                "pad_app_count": len(pad_clients),
+                "pad_clients": pad_clients,
+                "paused_device_ids": sorted(self.paused_device_ids),
                 "apk_available": APK_FILE.exists(),
                 "lan_urls": lan_urls,
                 "devices": [dev.to_dict() for dev in self.devices],
@@ -418,14 +516,7 @@ class ClipCastController:
                 d["pair_code"] = self.pair_code
             return d
 
-    def register_pad_client(self, client_token: str) -> None:
-        with self._lock:
-            self.pad_app_clients.add(client_token)
-        self._notify_state_changed()
-
-    def unregister_pad_client(self, client_token: str) -> None:
-        with self._lock:
-            self.pad_app_clients.discard(client_token)
+    def notify_clients_changed(self) -> None:
         self._notify_state_changed()
 
     def set_auto_push(self, enabled: bool) -> dict:
@@ -485,10 +576,21 @@ class ClipCastController:
             self.store.update_push_status(shot_id, "skipped", "自动推送已暂停")
             return False, "自动推送已暂停"
 
-        with self._lock:
-            has_pad_app = len(self.pad_app_clients) > 0
-        if not force and has_pad_app:
-            msg = "已通过 ClipCast Pad 实时推送至平板相册"
+        pad_clients = self.get_pad_clients_summary()
+        if not force and pad_clients:
+            active = [p for p in pad_clients if not p["paused"]]
+            paused = [p for p in pad_clients if p["paused"]]
+            if not active:
+                names = "、".join(p["device_name"] for p in paused)
+                msg = f"全部已连接设备均已单独暂停 ({names})"
+                self.store.update_push_status(shot_id, "skipped", msg)
+                return False, msg
+            active_names = "、".join(p["device_name"] for p in active)
+            if paused:
+                paused_names = "、".join(p["device_name"] for p in paused)
+                msg = f"已推送至 {active_names}（已跳过暂停设备: {paused_names}）"
+            else:
+                msg = f"已实时推送至 {active_names} 相册"
             self.store.update_push_status(shot_id, "delivered", msg)
             return True, msg
 
@@ -506,7 +608,7 @@ class ClipCastController:
             device = self.get_selected_device()
 
         if device is None:
-            msg = "未发现开启 LocalSend 的平板（请安装并使用 ClipCast Pad 或打开 LocalSend）"
+            msg = "未发现在线的 ClipCast Pad 或 LocalSend 设备"
             self.store.update_push_status(shot_id, "failed", msg)
             return False, msg
 
@@ -558,10 +660,10 @@ def udp_discovery_worker(
                 continue
 
             pref = route_ip_for(client_ip)
-            all_ips = get_local_lan_ips()
+            all_ips = get_local_lan_ips(force_refresh=True)
             if pref and pref in all_ips:
                 all_ips = [pref] + [x for x in all_ips if x != pref]
-            elif pref and not any(k in pref for k in ("169.254.",)):
+            elif pref and not pref.startswith("169.254."):
                 all_ips = [pref] + all_ips
 
             payload = {
@@ -631,11 +733,13 @@ def clipboard_watcher(
         if grabbed is not None:
             img, src = grabbed
             auto_on = controller.auto_push_enabled
+            paused_ids = controller.get_paused_device_ids_copy()
             item = store.add_image(
                 img,
                 source=src,
                 push_status="pending" if auto_on else "skipped",
-                push_message="正在自动推送至平板..." if auto_on else "自动推送已暂停",
+                push_message="正在自动推送至设备..." if auto_on else "自动推送已暂停",
+                paused_device_ids=paused_ids if auto_on else None,
             )
             if item is not None and auto_on:
                 threading.Thread(target=controller.push_shot, args=(item.id, False), daemon=True).start()
@@ -792,10 +896,20 @@ def make_handler(
                 return
 
             if path == "/events":
-                is_pad_app = query.get("client", [""])[0] == "pad_app"
-                pad_token = f"{client_ip}:{id(self)}"
-                if is_pad_app:
-                    controller.register_pad_client(pad_token)
+                client_type = "pad_app" if query.get("client", [""])[0] == "pad_app" else "web"
+                dev_id = query.get("device_id", [""])[0].strip() or f"{client_ip}:{id(self)}"
+                dev_name = query.get("device_name", [""])[0].strip() or client_ip
+                conn_id = f"{client_ip}:{id(self)}:{time.monotonic_ns()}"
+
+                sub = store.subscribe(
+                    conn_id=conn_id,
+                    client_type=client_type,
+                    device_id=dev_id,
+                    device_name=dev_name,
+                    ip=client_ip,
+                )
+                if client_type == "pad_app":
+                    controller.notify_clients_changed()
 
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -804,14 +918,13 @@ def make_handler(
                 self.send_header("X-Accel-Buffering", "no")
                 self.end_headers()
 
-                q = store.subscribe()
                 try:
                     init_state = json.dumps(controller.get_state_dict(include_secret=is_local_pc), ensure_ascii=False)
                     self.wfile.write(f"event: state\ndata: {init_state}\n\n".encode("utf-8"))
                     self.wfile.flush()
                     while not stop_event.is_set():
                         try:
-                            ev_name, payload = q.get(timeout=15.0)
+                            ev_name, payload = sub.q.get(timeout=15.0)
                             msg = f"event: {ev_name}\ndata: {payload}\n\n".encode("utf-8")
                         except queue.Empty:
                             msg = b": ping\n\n"
@@ -820,9 +933,9 @@ def make_handler(
                 except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
                     pass
                 finally:
-                    store.unsubscribe(q)
-                    if is_pad_app:
-                        controller.unregister_pad_client(pad_token)
+                    store.unsubscribe(sub)
+                    if client_type == "pad_app":
+                        controller.notify_clients_changed()
                 return
 
             if path.startswith("/shots/"):
@@ -886,6 +999,13 @@ def make_handler(
                     state = controller.set_auto_push(bool(body["enabled"]))
                 else:
                     state = controller.toggle_auto_push()
+                self._send_json({"ok": True, "state": state})
+                return
+
+            if path == "/api/pad-toggle":
+                dev_id = str(body.get("device_id") or "").strip()
+                paused = body.get("paused") if "paused" in body else None
+                state = controller.toggle_pad_device(dev_id, paused=paused)
                 self._send_json({"ok": True, "state": state})
                 return
 
@@ -958,6 +1078,7 @@ def main() -> None:
         tray = ClipCastTray(
             get_state=lambda: controller.get_state_dict(include_secret=True),
             on_toggle=controller.toggle_auto_push,
+            on_toggle_pad=controller.toggle_pad_device,
             on_scan=controller.scan_devices,
             on_push_latest=controller.push_latest,
             on_exit=stop_event.set,

@@ -37,6 +37,7 @@ import java.net.DatagramSocket;
 import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.URL;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -44,6 +45,7 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 
 public class ClipCastService extends Service {
     public static final String ACTION_START = "com.clipcast.pad.START";
@@ -53,6 +55,7 @@ public class ClipCastService extends Service {
     public static final String PREFS_NAME = "clipcast_prefs";
     public static final String KEY_SERVER_URL = "server_url";
     public static final String KEY_AUTH_TOKEN = "auth_token";
+    public static final String KEY_DEVICE_ID = "device_id";
     public static final String DEFAULT_SERVER_URL = "http://192.168.137.1:18371";
     private static final int DISCOVERY_PORT = 18372;
 
@@ -99,6 +102,7 @@ public class ClipCastService extends Service {
     public static volatile boolean isRunning = false;
     public static volatile boolean isConnected = false;
     public static volatile boolean needsPair = false;
+    public static volatile boolean pausedByPc = false;
     public static volatile String statusText = "未启动后台服务";
     public static final List<SavedRecord> recentSaved = Collections.synchronizedList(new ArrayList<>());
     private static volatile StateListener listener = null;
@@ -188,6 +192,24 @@ public class ClipCastService extends Service {
 
     private String getAuthToken() {
         return getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getString(KEY_AUTH_TOKEN, "");
+    }
+
+    private String getOrCreateClientId() {
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        String id = prefs.getString(KEY_DEVICE_ID, "");
+        if (id == null || id.isEmpty()) {
+            id = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+            prefs.edit().putString(KEY_DEVICE_ID, id).apply();
+        }
+        return id;
+    }
+
+    private static String getFriendlyDeviceName() {
+        String brand = Build.MANUFACTURER != null ? Build.MANUFACTURER.trim() : "";
+        String model = Build.MODEL != null ? Build.MODEL.trim() : "";
+        if (model.isEmpty()) return brand.isEmpty() ? "Android 设备" : brand;
+        if (brand.isEmpty() || model.toLowerCase().contains(brand.toLowerCase())) return model;
+        return brand + " " + model;
     }
 
     private void stopEverything() {
@@ -406,14 +428,17 @@ public class ClipCastService extends Service {
         }
         workerThread = new Thread(() -> {
             seedBaseline(getServerUrl(), getAuthToken());
+            int failCount = 0;
             while (!stopRequested) {
                 String baseUrl = getServerUrl();
                 String token = getAuthToken();
                 try {
+                    failCount = 0;
                     runSseLoop(baseUrl, token);
                 } catch (SecurityException authErr) {
                     isConnected = false;
                     needsPair = true;
+                    pausedByPc = false;
                     statusText = "同 Wi-Fi 环境需要输入 6 位配对码";
                     updateServiceNotification("等待配对验证后开始接收", false);
                     notifyUi();
@@ -425,10 +450,29 @@ public class ClipCastService extends Service {
                     continue;
                 } catch (Exception e) {
                     if (!stopRequested) {
+                        failCount++;
                         isConnected = false;
+                        pausedByPc = false;
                         statusText = "连接中断，正在重连 (" + baseUrl + ")";
                         updateServiceNotification(statusText, false);
                         notifyUi();
+                        if (failCount >= 2) {
+                            DiscoveryResult found = discoverServer(ClipCastService.this, baseUrl);
+                            if (found.found && !found.url.isEmpty()) {
+                                getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                                        .edit()
+                                        .putString(KEY_SERVER_URL, found.url)
+                                        .apply();
+                                if (found.requiresPair && !found.authorized) {
+                                    needsPair = true;
+                                    statusText = "发现新网络电脑 (" + found.url.replace("http://", "") + ")，需要配对";
+                                    notifyUi();
+                                } else {
+                                    failCount = 0;
+                                    continue;
+                                }
+                            }
+                        }
                     }
                 }
                 if (!stopRequested) {
@@ -492,7 +536,12 @@ public class ClipCastService extends Service {
     }
 
     private void runSseLoop(String baseUrl, String token) throws Exception {
-        HttpURLConnection conn = openAuthedConn(baseUrl + "/events?client=pad_app", token, 4000, 25000);
+        String devId = getOrCreateClientId();
+        String devName = URLEncoder.encode(getFriendlyDeviceName(), StandardCharsets.UTF_8.name());
+        String sseUrl = baseUrl + "/events?client=pad_app&device_id="
+                + URLEncoder.encode(devId, StandardCharsets.UTF_8.name())
+                + "&device_name=" + devName;
+        HttpURLConnection conn = openAuthedConn(sseUrl, token, 4000, 25000);
         activeConn = conn;
         conn.setRequestMethod("GET");
         conn.setRequestProperty("Accept", "text/event-stream");
@@ -521,6 +570,29 @@ public class ClipCastService extends Service {
                         try {
                             JSONObject shotObj = new JSONObject(dataBuf.toString());
                             handleShotJson(baseUrl, token, shotObj, false);
+                        } catch (Exception ignored) {
+                        }
+                    } else if ("state".equals(eventName) && dataBuf.length() > 0) {
+                        try {
+                            JSONObject stateObj = new JSONObject(dataBuf.toString());
+                            JSONArray pausedArr = stateObj.optJSONArray("paused_device_ids");
+                            boolean nowPaused = false;
+                            if (pausedArr != null) {
+                                for (int i = 0; i < pausedArr.length(); i++) {
+                                    if (devId.equals(pausedArr.optString(i))) {
+                                        nowPaused = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            if (nowPaused != pausedByPc) {
+                                pausedByPc = nowPaused;
+                                statusText = nowPaused
+                                        ? "已连接电脑（电脑端已单独暂停向本机推送）"
+                                        : "已实时连接电脑 (" + baseUrl.replace("http://", "") + ")";
+                                updateServiceNotification(statusText, !nowPaused);
+                                notifyUi();
+                            }
                         } catch (Exception ignored) {
                         }
                     }

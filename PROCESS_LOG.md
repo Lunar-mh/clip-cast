@@ -64,3 +64,11 @@
      4. `git commit` 提交源码与记录文档；
      5. `gh repo create clip-cast --public --source=. --remote=origin --push` 创建公共仓库并推送 `main`；
      6. `gh release create v1.1 ClipCastPad.apk` 创建正式发布版本并上传 APK。
+
+### 阶段 4：`v1.2` 同 Wi-Fi 自动发现与安全配对升级
+- **新增能力**：摆脱对电脑热点的单一依赖，支持与电脑连在同一个路由器/Wi-Fi 下直接秒传。
+- **核心设计**：
+  1. **UDP 局域网自动发现 (`18372`)**：服务端监听发现广播并通过路由探测 (`route_ip_for`) 与物理网卡过滤（剔除 VMware/Hyper-V/Tailscale/TUN 虚拟网卡），返回最匹配的局域网 IP；发现回包不泄露任何口令或 Token。
+  2. **双轨鉴权**：电脑本机与移动热点 (`192.168.137.0/24`) 保持免密直连；普通/校园 Wi-Fi 下所有敏感接口强制校验 `X-ClipCast-Token` / `clipcast_token` Cookie，未授权返回 `401`，并提供防暴力猜解限流与一键重置配对码。
+  3. **性能修复**：将本机网卡探测从 `powershell` 子进程改写为带 15 秒内存缓存的 `ipconfig` 解析，避免在持有控制器锁期间阻塞请求。
+  4. **安卓端 `ClipCast Pad v1.2`**：新增「自动搜索」与「6 位配对码」验证流程并持久化 Token。

@@ -13,6 +13,7 @@ import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.net.DhcpInfo;
 import android.net.Uri;
 import android.net.wifi.WifiManager;
 import android.os.Build;
@@ -31,12 +32,16 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
 import java.net.HttpURLConnection;
+import java.net.InetAddress;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -47,7 +52,9 @@ public class ClipCastService extends Service {
 
     public static final String PREFS_NAME = "clipcast_prefs";
     public static final String KEY_SERVER_URL = "server_url";
+    public static final String KEY_AUTH_TOKEN = "auth_token";
     public static final String DEFAULT_SERVER_URL = "http://192.168.137.1:18371";
+    private static final int DISCOVERY_PORT = 18372;
 
     private static final String CHANNEL_SERVICE_ID = "clipcast_service";
     private static final String CHANNEL_SHOT_ID = "clipcast_shots";
@@ -71,8 +78,27 @@ public class ClipCastService extends Service {
         }
     }
 
+    public static class DiscoveryResult {
+        public final boolean found;
+        public final String url;
+        public final String hostName;
+        public final boolean requiresPair;
+        public final boolean authorized;
+        public final String message;
+
+        public DiscoveryResult(boolean found, String url, String hostName, boolean requiresPair, boolean authorized, String message) {
+            this.found = found;
+            this.url = url;
+            this.hostName = hostName;
+            this.requiresPair = requiresPair;
+            this.authorized = authorized;
+            this.message = message;
+        }
+    }
+
     public static volatile boolean isRunning = false;
     public static volatile boolean isConnected = false;
+    public static volatile boolean needsPair = false;
     public static volatile String statusText = "未启动后台服务";
     public static final List<SavedRecord> recentSaved = Collections.synchronizedList(new ArrayList<>());
     private static volatile StateListener listener = null;
@@ -112,12 +138,13 @@ public class ClipCastService extends Service {
         }
 
         if (ACTION_PULL_LATEST.equals(action)) {
-            new Thread(() -> pullLatestOnce(getServerUrl())).start();
+            new Thread(() -> pullLatestOnce(getServerUrl(), getAuthToken())).start();
             return START_STICKY;
         }
 
         isRunning = true;
         stopRequested = false;
+        needsPair = false;
         statusText = "正在连接电脑端...";
         Notification notif = buildServiceNotification("正在连接电脑端...", false);
         if (Build.VERSION.SDK_INT >= 29) {
@@ -157,6 +184,10 @@ public class ClipCastService extends Service {
             url = url.substring(0, url.length() - 1);
         }
         return url;
+    }
+
+    private String getAuthToken() {
+        return getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getString(KEY_AUTH_TOKEN, "");
     }
 
     private void stopEverything() {
@@ -221,16 +252,177 @@ public class ClipCastService extends Service {
         }
     }
 
+    private static HttpURLConnection openAuthedConn(String fullUrl, String token, int connectMs, int readMs) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(fullUrl).openConnection();
+        conn.setConnectTimeout(connectMs);
+        conn.setReadTimeout(readMs);
+        if (token != null && !token.isEmpty()) {
+            conn.setRequestProperty("X-ClipCast-Token", token);
+        }
+        return conn;
+    }
+
+    public static DiscoveryResult discoverServer(Context ctx, String currentUrl) {
+        Set<String> candidateUrls = new LinkedHashSet<>();
+        String discoveredHost = "";
+
+        try (DatagramSocket sock = new DatagramSocket()) {
+            sock.setBroadcast(true);
+            sock.setSoTimeout(1600);
+            byte[] req = "CLIPCAST_DISCOVER".getBytes(StandardCharsets.UTF_8);
+
+            List<InetAddress> targets = new ArrayList<>();
+            targets.add(InetAddress.getByName("255.255.255.255"));
+            targets.add(InetAddress.getByName("192.168.137.1"));
+            try {
+                WifiManager wm = (WifiManager) ctx.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                if (wm != null) {
+                    DhcpInfo dhcp = wm.getDhcpInfo();
+                    if (dhcp != null && dhcp.ipAddress != 0) {
+                        int bcast = (dhcp.ipAddress & dhcp.netmask) | ~dhcp.netmask;
+                        byte[] quads = new byte[]{
+                                (byte) (bcast & 0xFF),
+                                (byte) ((bcast >> 8) & 0xFF),
+                                (byte) ((bcast >> 16) & 0xFF),
+                                (byte) ((bcast >> 24) & 0xFF)
+                        };
+                        targets.add(InetAddress.getByAddress(quads));
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+
+            for (InetAddress addr : targets) {
+                try {
+                    sock.send(new DatagramPacket(req, req.length, addr, DISCOVERY_PORT));
+                } catch (Exception ignored) {
+                }
+            }
+
+            byte[] buf = new byte[4096];
+            long deadline = System.currentTimeMillis() + 1600;
+            while (System.currentTimeMillis() < deadline) {
+                try {
+                    DatagramPacket pkt = new DatagramPacket(buf, buf.length);
+                    sock.receive(pkt);
+                    String raw = new String(pkt.getData(), 0, pkt.getLength(), StandardCharsets.UTF_8);
+                    JSONObject obj = new JSONObject(raw);
+                    if ("ClipCast".equals(obj.optString("service"))) {
+                        int port = obj.optInt("port", 18371);
+                        discoveredHost = obj.optString("host", "");
+                        String prefIp = obj.optString("preferred_ip", "");
+                        if (!prefIp.isEmpty()) {
+                            candidateUrls.add("http://" + prefIp + ":" + port);
+                        }
+                        JSONArray ips = obj.optJSONArray("ips");
+                        if (ips != null) {
+                            for (int i = 0; i < ips.length(); i++) {
+                                String ip = ips.optString(i, "");
+                                if (!ip.isEmpty()) candidateUrls.add("http://" + ip + ":" + port);
+                            }
+                        }
+                        break;
+                    }
+                } catch (Exception e) {
+                    break;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
+        if (currentUrl != null && !currentUrl.trim().isEmpty()) {
+            candidateUrls.add(currentUrl.trim());
+        }
+        candidateUrls.add(DEFAULT_SERVER_URL);
+
+        String savedToken = ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getString(KEY_AUTH_TOKEN, "");
+        for (String url : candidateUrls) {
+            HttpURLConnection conn = null;
+            try {
+                conn = openAuthedConn(url + "/api/ping", savedToken, 1200, 1500);
+                if (conn.getResponseCode() == 200) {
+                    JSONObject ping = new JSONObject(readAllUtf8(conn.getInputStream()));
+                    if ("ClipCast".equals(ping.optString("service"))) {
+                        String host = ping.optString("host", discoveredHost);
+                        boolean reqPair = ping.optBoolean("requires_pair", false);
+                        boolean authed = ping.optBoolean("authorized", !reqPair);
+                        return new DiscoveryResult(true, url, host, reqPair, authed, "已找到电脑: " + (host.isEmpty() ? url : host));
+                    }
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }
+        return new DiscoveryResult(
+                false,
+                "",
+                "",
+                false,
+                false,
+                "未搜到电脑服务。若当前连接的是校园网，网络可能开启了终端隔离，请改用电脑热点或检查防火墙。"
+        );
+    }
+
+    public static String[] pairWithServer(Context ctx, String baseUrl, String code) {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(baseUrl + "/api/pair").openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(3000);
+            conn.setReadTimeout(4000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            JSONObject body = new JSONObject();
+            body.put("code", code.trim());
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            int status = conn.getResponseCode();
+            InputStream stream = status >= 400 ? conn.getErrorStream() : conn.getInputStream();
+            String respStr = stream != null ? readAllUtf8(stream) : "{}";
+            JSONObject res = new JSONObject(respStr);
+            if (status == 200 && res.optBoolean("ok")) {
+                String token = res.optString("token", "");
+                ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                        .edit()
+                        .putString(KEY_SERVER_URL, baseUrl)
+                        .putString(KEY_AUTH_TOKEN, token)
+                        .apply();
+                needsPair = false;
+                return new String[]{"ok", "配对成功，已保存安全凭据"};
+            }
+            return new String[]{"err", res.optString("message", "配对失败 (HTTP " + status + ")")};
+        } catch (Exception e) {
+            return new String[]{"err", "连接失败: " + e.getMessage()};
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
     private void startWorkerIfNeeded() {
         if (workerThread != null && workerThread.isAlive()) {
             return;
         }
         workerThread = new Thread(() -> {
-            seedBaseline(getServerUrl());
+            seedBaseline(getServerUrl(), getAuthToken());
             while (!stopRequested) {
                 String baseUrl = getServerUrl();
+                String token = getAuthToken();
                 try {
-                    runSseLoop(baseUrl);
+                    runSseLoop(baseUrl, token);
+                } catch (SecurityException authErr) {
+                    isConnected = false;
+                    needsPair = true;
+                    statusText = "同 Wi-Fi 环境需要输入 6 位配对码";
+                    updateServiceNotification("等待配对验证后开始接收", false);
+                    notifyUi();
+                    try {
+                        Thread.sleep(4000);
+                    } catch (InterruptedException ignored) {
+                        break;
+                    }
+                    continue;
                 } catch (Exception e) {
                     if (!stopRequested) {
                         isConnected = false;
@@ -251,12 +443,10 @@ public class ClipCastService extends Service {
         workerThread.start();
     }
 
-    private void seedBaseline(String baseUrl) {
+    private void seedBaseline(String baseUrl, String token) {
         HttpURLConnection conn = null;
         try {
-            conn = (HttpURLConnection) new URL(baseUrl + "/api/history").openConnection();
-            conn.setConnectTimeout(3000);
-            conn.setReadTimeout(4000);
+            conn = openAuthedConn(baseUrl + "/api/history", token, 3000, 4000);
             if (conn.getResponseCode() == 200) {
                 String body = readAllUtf8(conn.getInputStream());
                 JSONObject obj = new JSONObject(body);
@@ -277,19 +467,22 @@ public class ClipCastService extends Service {
         }
     }
 
-    private void pullLatestOnce(String baseUrl) {
+    private void pullLatestOnce(String baseUrl, String token) {
         HttpURLConnection conn = null;
         try {
-            conn = (HttpURLConnection) new URL(baseUrl + "/api/history").openConnection();
-            conn.setConnectTimeout(3000);
-            conn.setReadTimeout(5000);
-            if (conn.getResponseCode() == 200) {
+            conn = openAuthedConn(baseUrl + "/api/history", token, 3000, 5000);
+            int code = conn.getResponseCode();
+            if (code == 401) {
+                needsPair = true;
+                notifyUi();
+                return;
+            }
+            if (code == 200) {
                 JSONObject obj = new JSONObject(readAllUtf8(conn.getInputStream()));
                 JSONArray items = obj.optJSONArray("items");
                 if (items != null && items.length() > 0) {
                     JSONObject latest = items.getJSONObject(0);
-                    latest.put("_force_pull", true);
-                    handleShotJson(baseUrl, latest, true);
+                    handleShotJson(baseUrl, token, latest, true);
                 }
             }
         } catch (Exception ignored) {
@@ -298,20 +491,21 @@ public class ClipCastService extends Service {
         }
     }
 
-    private void runSseLoop(String baseUrl) throws Exception {
-        URL url = new URL(baseUrl + "/events?client=pad_app");
-        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+    private void runSseLoop(String baseUrl, String token) throws Exception {
+        HttpURLConnection conn = openAuthedConn(baseUrl + "/events?client=pad_app", token, 4000, 25000);
         activeConn = conn;
         conn.setRequestMethod("GET");
         conn.setRequestProperty("Accept", "text/event-stream");
-        conn.setConnectTimeout(4000);
-        conn.setReadTimeout(25000); // Server pings every 15s
 
         int code = conn.getResponseCode();
+        if (code == 401) {
+            throw new SecurityException("Unauthorized");
+        }
         if (code != 200) {
             throw new IllegalStateException("HTTP " + code);
         }
 
+        needsPair = false;
         isConnected = true;
         statusText = "已实时连接电脑 (" + baseUrl.replace("http://", "") + ")";
         updateServiceNotification(statusText, true);
@@ -326,7 +520,7 @@ public class ClipCastService extends Service {
                     if ("shot".equals(eventName) && dataBuf.length() > 0) {
                         try {
                             JSONObject shotObj = new JSONObject(dataBuf.toString());
-                            handleShotJson(baseUrl, shotObj, false);
+                            handleShotJson(baseUrl, token, shotObj, false);
                         } catch (Exception ignored) {
                         }
                     }
@@ -349,7 +543,7 @@ public class ClipCastService extends Service {
         }
     }
 
-    private void handleShotJson(String baseUrl, JSONObject shot, boolean allowDuplicate) {
+    private void handleShotJson(String baseUrl, String token, JSONObject shot, boolean allowDuplicate) {
         String id = shot.optString("id", "");
         String filename = shot.optString("filename", "");
         String shotPath = shot.optString("url", "");
@@ -361,7 +555,7 @@ public class ClipCastService extends Service {
         if (!allowDuplicate && seenIds.contains(id)) return;
         seenIds.add(id);
 
-        byte[] pngBytes = downloadBytes(baseUrl + shotPath);
+        byte[] pngBytes = downloadBytes(baseUrl + shotPath, token);
         if (pngBytes == null || pngBytes.length == 0) return;
 
         String saveName = filename.isEmpty() ? ("ClipCast_" + id + ".png") : filename;
@@ -379,12 +573,10 @@ public class ClipCastService extends Service {
         notifyUi();
     }
 
-    private byte[] downloadBytes(String fullUrl) {
+    private byte[] downloadBytes(String fullUrl, String token) {
         HttpURLConnection conn = null;
         try {
-            conn = (HttpURLConnection) new URL(fullUrl).openConnection();
-            conn.setConnectTimeout(4000);
-            conn.setReadTimeout(12000);
+            conn = openAuthedConn(fullUrl, token, 4000, 12000);
             if (conn.getResponseCode() != 200) return null;
             try (InputStream is = conn.getInputStream(); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
                 byte[] buf = new byte[16384];

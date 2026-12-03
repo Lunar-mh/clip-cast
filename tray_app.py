@@ -257,9 +257,12 @@ class ClipCastTray:
     def _show_menu(self) -> None:
         state = self.get_state()
         enabled = bool(state.get("auto_push_enabled"))
-        target = state.get("target_label") or "未检测到 LocalSend 平板"
+        target = state.get("target_label") or "未检测到设备"
+        pair_code = state.get("pair_code") or ""
 
         menu = user32.CreatePopupMenu()
+        if pair_code:
+            user32.AppendMenuW(menu, MF_STRING | MF_GRAYED, IDM_STATUS, f"同Wi-Fi配对码: {pair_code}")
         user32.AppendMenuW(menu, MF_STRING | MF_GRAYED, IDM_STATUS, f"目标: {target}"[:60])
         user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
         toggle_flags = MF_STRING | (MF_CHECKED if enabled else 0)

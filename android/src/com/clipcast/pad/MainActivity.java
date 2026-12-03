@@ -47,12 +47,31 @@ public class MainActivity extends Activity implements ClipCastService.StateListe
     private TextView statusPill;
     private TextView statusDetail;
     private EditText urlInput;
+    private Button discoverBtn;
+    private LinearLayout pairRow;
+    private EditText pairCodeInput;
+    private Button pairVerifyBtn;
     private Button toggleBtn;
     private Button pullBtn;
     private Button notifPermBtn;
     private Button batteryBtn;
     private TextView galleryTitle;
     private LinearLayout recentContainer;
+
+    private boolean showPairRow = false;
+
+    private static final class RoundOutlineProvider extends ViewOutlineProvider {
+        private final float radiusPx;
+
+        RoundOutlineProvider(float radiusPx) {
+            this.radiusPx = radiusPx;
+        }
+
+        @Override
+        public void getOutline(View v, Outline outline) {
+            outline.setRoundRect(0, 0, v.getWidth(), v.getHeight(), radiusPx);
+        }
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -115,19 +134,6 @@ public class MainActivity extends Activity implements ClipCastService.StateListe
         return d;
     }
 
-    private static final class RoundOutlineProvider extends ViewOutlineProvider {
-        private final float radiusPx;
-
-        RoundOutlineProvider(float radiusPx) {
-            this.radiusPx = radiusPx;
-        }
-
-        @Override
-        public void getOutline(View v, Outline outline) {
-            outline.setRoundRect(0, 0, v.getWidth(), v.getHeight(), radiusPx);
-        }
-    }
-
     private void applyRoundOutline(View view, int radiusDp) {
         view.setClipToOutline(true);
         view.setOutlineProvider(new RoundOutlineProvider(dp(radiusDp)));
@@ -175,7 +181,7 @@ public class MainActivity extends Activity implements ClipCastService.StateListe
         statusPill.setPadding(dp(12), dp(6), dp(12), dp(6));
         headerRow.addView(statusPill);
 
-        // Compact Controls Row (side-by-side on tablet landscape)
+        // Compact Controls Row
         boolean wide = getResources().getConfiguration().screenWidthDp >= 640;
         LinearLayout topDeck = new LinearLayout(this);
         topDeck.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
@@ -184,32 +190,83 @@ public class MainActivity extends Activity implements ClipCastService.StateListe
         deckLp.bottomMargin = dp(14);
         root.addView(topDeck, deckLp);
 
-        // Left Card: Connection & Actions
+        // Left Card: Connection & Discovery & Pairing
         LinearLayout cfgCard = new LinearLayout(this);
         cfgCard.setOrientation(LinearLayout.VERTICAL);
         cfgCard.setBackground(box(BG_CARD, 14, BORDER_LIGHT));
         cfgCard.setPadding(dp(14), dp(12), dp(14), dp(12));
         LinearLayout.LayoutParams cfgLp = wide
-                ? new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.35f)
+                ? new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.4f)
                 : new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         if (wide) cfgLp.rightMargin = dp(12);
         else cfgLp.bottomMargin = dp(10);
         topDeck.addView(cfgCard, cfgLp);
 
+        LinearLayout addrRow = new LinearLayout(this);
+        addrRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams addrRowLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        addrRowLp.bottomMargin = dp(10);
+        cfgCard.addView(addrRow, addrRowLp);
+
         SharedPreferences prefs = getSharedPreferences(ClipCastService.PREFS_NAME, MODE_PRIVATE);
         urlInput = new EditText(this);
         urlInput.setText(prefs.getString(ClipCastService.KEY_SERVER_URL, ClipCastService.DEFAULT_SERVER_URL));
-        urlInput.setHint("电脑热点地址，例如 http://192.168.137.1:18371");
+        urlInput.setHint("电脑热点或Wi-Fi地址");
         urlInput.setInputType(InputType.TYPE_TEXT_VARIATION_URI);
         urlInput.setTextColor(TEXT_MAIN);
         urlInput.setHintTextColor(TEXT_MUTED);
         urlInput.setTextSize(14);
         urlInput.setBackground(box(BG_SUBTLE, 10, BORDER_LIGHT));
         urlInput.setPadding(dp(12), dp(8), dp(12), dp(8));
-        LinearLayout.LayoutParams urlLp = new LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams urlLp = new LinearLayout.LayoutParams(0, dp(40), 1f);
+        urlLp.rightMargin = dp(8);
+        addrRow.addView(urlInput, urlLp);
+
+        discoverBtn = new Button(this);
+        discoverBtn.setText("自动搜索");
+        discoverBtn.setTextSize(13);
+        discoverBtn.setTypeface(null, Typeface.BOLD);
+        discoverBtn.setTextColor(ACCENT_BLUE);
+        discoverBtn.setAllCaps(false);
+        discoverBtn.setStateListAnimator(null);
+        discoverBtn.setBackground(box(Color.parseColor("#EFF6FF"), 10, Color.parseColor("#BFDBFE")));
+        discoverBtn.setOnClickListener(v -> onDiscoverClick());
+        addrRow.addView(discoverBtn, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(40)));
+
+        // Optional Pairing Code Row (shown automatically on non-hotspot Wi-Fi when needed)
+        pairRow = new LinearLayout(this);
+        pairRow.setOrientation(LinearLayout.HORIZONTAL);
+        pairRow.setVisibility(View.GONE);
+        LinearLayout.LayoutParams prLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        urlLp.bottomMargin = dp(10);
-        cfgCard.addView(urlInput, urlLp);
+        prLp.bottomMargin = dp(10);
+        cfgCard.addView(pairRow, prLp);
+
+        pairCodeInput = new EditText(this);
+        pairCodeInput.setHint("输入电脑端 6 位配对码");
+        pairCodeInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        pairCodeInput.setTextColor(TEXT_MAIN);
+        pairCodeInput.setHintTextColor(TEXT_MUTED);
+        pairCodeInput.setTextSize(14);
+        pairCodeInput.setBackground(box(Color.parseColor("#FFFBEB"), 10, Color.parseColor("#FDE68A")));
+        pairCodeInput.setPadding(dp(12), dp(8), dp(12), dp(8));
+        LinearLayout.LayoutParams pcLp = new LinearLayout.LayoutParams(0, dp(40), 1f);
+        pcLp.rightMargin = dp(8);
+        pairRow.addView(pairCodeInput, pcLp);
+
+        pairVerifyBtn = new Button(this);
+        pairVerifyBtn.setText("配对并连接");
+        pairVerifyBtn.setTextSize(13);
+        pairVerifyBtn.setTypeface(null, Typeface.BOLD);
+        pairVerifyBtn.setTextColor(Color.WHITE);
+        pairVerifyBtn.setAllCaps(false);
+        pairVerifyBtn.setStateListAnimator(null);
+        pairVerifyBtn.setBackground(box(ACCENT_BLUE, 10, 0));
+        pairVerifyBtn.setOnClickListener(v -> onPairVerifyClick());
+        pairRow.addView(pairVerifyBtn, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(40)));
 
         LinearLayout btnRow = new LinearLayout(this);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -299,10 +356,75 @@ public class MainActivity extends Activity implements ClipCastService.StateListe
     private void saveUrl() {
         String u = urlInput.getText().toString().trim();
         if (u.isEmpty()) u = ClipCastService.DEFAULT_SERVER_URL;
+        while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
+        urlInput.setText(u);
         getSharedPreferences(ClipCastService.PREFS_NAME, MODE_PRIVATE)
                 .edit()
                 .putString(ClipCastService.KEY_SERVER_URL, u)
                 .apply();
+    }
+
+    private void onDiscoverClick() {
+        discoverBtn.setEnabled(false);
+        discoverBtn.setText("搜索中...");
+        String cur = urlInput.getText().toString().trim();
+        new Thread(() -> {
+            ClipCastService.DiscoveryResult res = ClipCastService.discoverServer(this, cur);
+            runOnUiThread(() -> {
+                discoverBtn.setEnabled(true);
+                discoverBtn.setText("自动搜索");
+                if (res.found) {
+                    urlInput.setText(res.url);
+                    saveUrl();
+                    Toast.makeText(this, res.message, Toast.LENGTH_SHORT).show();
+                    if (res.requiresPair && !res.authorized) {
+                        showPairRow = true;
+                        ClipCastService.needsPair = true;
+                        refreshUi();
+                        Toast.makeText(this, "当前处于同 Wi-Fi 环境，请输入电脑端 6 位配对码", Toast.LENGTH_LONG).show();
+                    } else {
+                        showPairRow = false;
+                        ClipCastService.needsPair = false;
+                        if (!ClipCastService.isRunning) {
+                            startForegroundService(new Intent(this, ClipCastService.class).setAction(ClipCastService.ACTION_START));
+                        } else {
+                            refreshUi();
+                        }
+                    }
+                } else {
+                    Toast.makeText(this, res.message, Toast.LENGTH_LONG).show();
+                }
+            });
+        }).start();
+    }
+
+    private void onPairVerifyClick() {
+        saveUrl();
+        String baseUrl = urlInput.getText().toString().trim();
+        String code = pairCodeInput.getText().toString().trim();
+        if (code.length() < 4) {
+            Toast.makeText(this, "请输入电脑显示的 6 位配对码", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        pairVerifyBtn.setEnabled(false);
+        pairVerifyBtn.setText("验证中...");
+        new Thread(() -> {
+            String[] res = ClipCastService.pairWithServer(this, baseUrl, code);
+            runOnUiThread(() -> {
+                pairVerifyBtn.setEnabled(true);
+                pairVerifyBtn.setText("配对并连接");
+                Toast.makeText(this, res[1], Toast.LENGTH_SHORT).show();
+                if ("ok".equals(res[0])) {
+                    showPairRow = false;
+                    pairCodeInput.setText("");
+                    if (ClipCastService.isRunning) {
+                        startService(new Intent(this, ClipCastService.class).setAction(ClipCastService.ACTION_STOP));
+                    }
+                    startForegroundService(new Intent(this, ClipCastService.class).setAction(ClipCastService.ACTION_START));
+                }
+                refreshUi();
+            });
+        }).start();
     }
 
     private void onToggleService() {
@@ -494,6 +616,8 @@ public class MainActivity extends Activity implements ClipCastService.StateListe
     }
 
     private void refreshUi() {
+        pairRow.setVisibility((showPairRow || ClipCastService.needsPair) ? View.VISIBLE : View.GONE);
+
         boolean running = ClipCastService.isRunning;
         boolean connected = ClipCastService.isConnected;
         if (!running) {
@@ -503,6 +627,13 @@ public class MainActivity extends Activity implements ClipCastService.StateListe
             toggleBtn.setText("开启后台自动接收");
             toggleBtn.setTextColor(Color.WHITE);
             toggleBtn.setBackground(box(ACCENT_BLUE, 10, 0));
+        } else if (ClipCastService.needsPair) {
+            statusPill.setText("● 需要配对");
+            statusPill.setTextColor(Color.parseColor("#B45309"));
+            statusPill.setBackground(box(Color.parseColor("#FEF3C7"), 99, Color.parseColor("#FDE68A")));
+            toggleBtn.setText("停止接收");
+            toggleBtn.setTextColor(Color.parseColor("#DC2626"));
+            toggleBtn.setBackground(box(Color.parseColor("#FEE2E2"), 10, Color.parseColor("#FECACA")));
         } else if (connected) {
             statusPill.setText("● 已连接电脑");
             statusPill.setTextColor(Color.parseColor("#15803D"));

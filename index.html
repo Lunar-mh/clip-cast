@@ -63,12 +63,7 @@
       flex-wrap: wrap;
     }
 
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      min-width: 0;
-    }
+    .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
 
     .status-dot {
       width: 10px;
@@ -79,28 +74,16 @@
       flex-shrink: 0;
     }
 
-    .status-dot.online {
-      background: var(--ok);
-      box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.22);
-    }
-
-    .status-dot.offline {
-      background: var(--err);
-      box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.22);
-    }
+    .status-dot.online { background: var(--ok); box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.22); }
+    .status-dot.offline { background: var(--err); box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.22); }
 
     .title-group { display: flex; flex-direction: column; min-width: 0; }
     .title { font-size: 15px; font-weight: 700; white-space: nowrap; }
     .meta { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-    .controls {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
+    .controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
-    select, button, .btn {
+    select, input, button, .btn {
       appearance: none;
       border: 1px solid var(--border);
       background: var(--surface-2);
@@ -117,7 +100,8 @@
       user-select: none;
     }
 
-    select { max-width: 230px; }
+    input { cursor: text; font-weight: 500; }
+    select { max-width: 220px; }
 
     button:active, .btn:active { transform: scale(0.97); }
     .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -138,6 +122,30 @@
       flex-shrink: 0;
       flex-wrap: wrap;
     }
+
+    .pair-info {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      color: var(--muted);
+    }
+
+    .code-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 9px;
+      border-radius: 7px;
+      background: rgba(59, 130, 246, 0.15);
+      border: 1px solid rgba(59, 130, 246, 0.4);
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 13px;
+      font-weight: 700;
+    }
+
+    .mini-btn { padding: 2px 8px; font-size: 11px; border-radius: 6px; }
 
     .badge {
       display: inline-flex;
@@ -170,18 +178,49 @@
       100% { box-shadow: inset 0 0 0 0 rgba(59, 130, 246, 0); }
     }
 
-    .empty-state {
-      max-width: 500px;
+    .empty-state, .pair-card {
+      max-width: 480px;
+      width: 100%;
       text-align: center;
       padding: 26px 22px;
       border-radius: 16px;
       background: var(--surface);
-      border: 1px dashed var(--border);
+      border: 1px solid var(--border);
       box-shadow: var(--shadow);
     }
 
-    .empty-state h2 { margin: 0 0 10px; font-size: 18px; }
-    .empty-state p { margin: 6px 0; font-size: 13px; line-height: 1.65; color: var(--muted); }
+    .empty-state { border-style: dashed; }
+    .empty-state h2, .pair-card h2 { margin: 0 0 10px; font-size: 18px; }
+    .empty-state p, .pair-card p { margin: 6px 0; font-size: 13px; line-height: 1.65; color: var(--muted); }
+
+    .pair-overlay {
+      position: fixed;
+      inset: 0;
+      background: var(--bg);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      z-index: 100;
+    }
+
+    .pair-overlay.visible { display: flex; }
+
+    .pair-form {
+      display: flex;
+      gap: 8px;
+      margin: 16px 0 10px;
+      justify-content: center;
+    }
+
+    .pair-form input {
+      width: 160px;
+      text-align: center;
+      font-size: 18px;
+      letter-spacing: 4px;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    }
+
     .kbd {
       display: inline-block;
       padding: 2px 7px;
@@ -198,7 +237,7 @@
 
     .viewer-img {
       max-width: 100%;
-      max-height: calc(100dvh - 210px);
+      max-height: calc(100dvh - 220px);
       object-fit: contain;
       border-radius: 10px;
       box-shadow: var(--shadow);
@@ -223,7 +262,7 @@
       opacity: 0;
       pointer-events: none;
       transition: opacity 0.2s ease, transform 0.2s ease;
-      z-index: 50;
+      z-index: 150;
     }
 
     .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
@@ -286,17 +325,32 @@
     @media (max-width: 720px) {
       .topbar { padding: 8px 10px; }
       select, button, .btn { padding: 6px 10px; font-size: 12px; }
-      .viewer-img { max-height: calc(100dvh - 230px); }
+      .viewer-img { max-height: calc(100dvh - 245px); }
     }
   </style>
 </head>
 <body>
+  <div id="pairOverlay" class="pair-overlay">
+    <div class="pair-card">
+      <h2>ClipCast · 同 Wi-Fi 安全配对</h2>
+      <p id="pairHostText">检测到你正通过普通 Wi-Fi / 校园网访问。为防止同网其他设备查看截图，请输入电脑端显示的 6 位配对码：</p>
+      <div class="pair-form">
+        <input id="pairCodeInput" type="text" inputmode="numeric" maxlength="6" placeholder="6位数字" />
+        <button id="pairSubmitBtn" type="button" class="btn-primary">验证进入</button>
+      </div>
+      <p id="pairErr" style="color: var(--err); min-height: 18px;"></p>
+      <div style="margin-top: 12px;">
+        <a id="pairApkBtn" class="btn btn-ok" href="/download/ClipCastPad.apk" style="display:none;">下载平板 App (ClipCastPad.apk)</a>
+      </div>
+    </div>
+  </div>
+
   <div class="app">
     <header class="topbar">
       <div class="brand">
         <span id="statusDot" class="status-dot"></span>
         <div class="title-group">
-          <div class="title">ClipCast · 电脑截图自动推平板</div>
+          <div class="title">ClipCast · 电脑截图实时推平板</div>
           <div id="metaInfo" class="meta">正在连接服务...</div>
         </div>
       </div>
@@ -304,7 +358,7 @@
       <div class="controls">
         <button id="autoPushBtn" type="button" class="btn-ok">自动推平板: 开启</button>
         <select id="deviceSelect" title="选择接收截图的 LocalSend 设备">
-          <option value="">正在扫描平板 LocalSend...</option>
+          <option value="">正在扫描设备...</option>
         </select>
         <button id="scanBtn" type="button">扫描设备</button>
         <button id="pushNowBtn" type="button" class="btn-primary" disabled>推送此图到平板</button>
@@ -317,20 +371,26 @@
 
     <div class="push-banner">
       <div>
-        <span>当前截图推送状态：</span>
+        <span>当前截图状态：</span>
         <span id="shotPushBadge" class="badge skipped">暂无截图</span>
         <span id="shotPushMsg" style="color: var(--muted); margin-left: 6px;"></span>
       </div>
-      <div id="padAppHint" style="color: var(--muted);">
-        安装 ClipCast Pad 后切其他软件也可后台自动保存与横幅弹窗
+      <div class="pair-info">
+        <span id="padAppHint">正在检测平板连接...</span>
+        <span id="localSecretBox" style="display:none;">
+          <span>| 配对码:</span>
+          <span id="pairCodeText" class="code-pill">------</span>
+          <button id="resetPairBtn" type="button" class="mini-btn">重置</button>
+          <span id="lanUrlsText"></span>
+        </span>
       </div>
     </div>
 
     <main id="stage" class="stage">
       <div id="emptyState" class="empty-state">
         <h2>等待电脑端截图</h2>
-        <p>电脑用 <b>PixPin</b>（按 <span class="kbd">Ctrl+C</span> / 完成）或 <span class="kbd">Win + Shift + S</span> 截图，自动推送至平板 LocalSend 并存入相册。</p>
-        <p>不想推送时可随时在右下角托盘图标或上方点「自动推平板: 暂停」。</p>
+        <p>电脑用 <b>PixPin</b>（按 <span class="kbd">Ctrl+C</span> / 完成）或 <span class="kbd">Win + Shift + S</span> 截图，自动推送至平板相册并弹窗。</p>
+        <p>同时支持<b>电脑热点</b>（免密直连）与<b>同一 Wi-Fi</b>（配对码安全连接）。</p>
       </div>
 
       <div id="viewerWrap" class="viewer-wrap">
@@ -346,6 +406,12 @@
   <div id="toast" class="toast"></div>
 
   <script>
+    const pairOverlay = document.getElementById("pairOverlay");
+    const pairCodeInput = document.getElementById("pairCodeInput");
+    const pairSubmitBtn = document.getElementById("pairSubmitBtn");
+    const pairErr = document.getElementById("pairErr");
+    const pairApkBtn = document.getElementById("pairApkBtn");
+
     const statusDot = document.getElementById("statusDot");
     const metaInfo = document.getElementById("metaInfo");
     const autoPushBtn = document.getElementById("autoPushBtn");
@@ -354,6 +420,10 @@
     const pushNowBtn = document.getElementById("pushNowBtn");
     const apkBtn = document.getElementById("apkBtn");
     const padAppHint = document.getElementById("padAppHint");
+    const localSecretBox = document.getElementById("localSecretBox");
+    const pairCodeText = document.getElementById("pairCodeText");
+    const resetPairBtn = document.getElementById("resetPairBtn");
+    const lanUrlsText = document.getElementById("lanUrlsText");
     const downloadBtn = document.getElementById("downloadBtn");
     const zoomBtn = document.getElementById("zoomBtn");
     const themeBtn = document.getElementById("themeBtn");
@@ -410,12 +480,23 @@
       scanBtn.disabled = !!appState.scanning;
       scanBtn.textContent = appState.scanning ? "扫描中..." : "扫描设备";
       apkBtn.style.display = appState.apk_available ? "inline-flex" : "none";
+
       if (appState.pad_app_connected) {
-        padAppHint.textContent = `ClipCast Pad 已在线 (${appState.pad_app_count} 台) · 自动存入平板相册并弹窗`;
+        padAppHint.textContent = `ClipCast Pad 已在线 (${appState.pad_app_count} 台)`;
         padAppHint.style.color = "var(--ok)";
       } else {
-        padAppHint.textContent = "在平板浏览器点击「下载平板 App」安装并开启后台接收";
+        padAppHint.textContent = "在平板点「下载平板 App」安装";
         padAppHint.style.color = "var(--muted)";
+      }
+
+      if (appState.pair_code) {
+        localSecretBox.style.display = "inline-flex";
+        localSecretBox.style.alignItems = "center";
+        localSecretBox.style.gap = "6px";
+        pairCodeText.textContent = appState.pair_code;
+        if (Array.isArray(appState.lan_urls) && appState.lan_urls.length > 0) {
+          lanUrlsText.textContent = "· 可用地址: " + appState.lan_urls.join(" / ");
+        }
       }
 
       deviceSelect.innerHTML = "";
@@ -423,7 +504,7 @@
       if (devs.length === 0) {
         const opt = document.createElement("option");
         opt.value = "";
-        opt.textContent = appState.scanning ? "正在扫描平板..." : "未发现 LocalSend 设备";
+        opt.textContent = appState.scanning ? "正在扫描设备..." : "未发现 LocalSend 设备";
         deviceSelect.appendChild(opt);
       } else {
         for (const d of devs) {
@@ -535,25 +616,30 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
+      if (res.status === 401) {
+        pairOverlay.classList.add("visible");
+        throw new Error("Unauthorized");
+      }
       return res.json();
     }
 
     async function loadHistory() {
-      try {
-        const res = await fetch("/api/history", { cache: "no-store" });
-        const data = await res.json();
-        items = Array.isArray(data.items) ? data.items : [];
-        if (data.state) {
-          appState = data.state;
-          renderAppState();
-        }
-        if (items.length > 0 && !items.some(x => x.id === currentId)) {
-          currentId = items[0].id;
-        }
-        renderSelected();
-      } catch (err) {
-        console.error(err);
+      const res = await fetch("/api/history", { cache: "no-store" });
+      if (res.status === 401) {
+        pairOverlay.classList.add("visible");
+        return false;
       }
+      const data = await res.json();
+      items = Array.isArray(data.items) ? data.items : [];
+      if (data.state) {
+        appState = data.state;
+        renderAppState();
+      }
+      if (items.length > 0 && !items.some(x => x.id === currentId)) {
+        currentId = items[0].id;
+      }
+      renderSelected();
+      return true;
     }
 
     function connectSSE() {
@@ -575,8 +661,7 @@
 
       es.addEventListener("shot", (ev) => {
         try {
-          const item = JSON.parse(ev.data);
-          upsertItem(item, true);
+          upsertItem(JSON.parse(ev.data), true);
         } catch (err) {}
       });
 
@@ -596,6 +681,49 @@
         setConnectionState("offline", "连接中断，正在自动重连...");
       };
     }
+
+    async function submitPairCode() {
+      const code = pairCodeInput.value.trim();
+      pairErr.textContent = "";
+      if (!code) {
+        pairErr.textContent = "请输入 6 位配对码";
+        return;
+      }
+      pairSubmitBtn.disabled = true;
+      try {
+        const res = await fetch("/api/pair", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          pairErr.textContent = data.message || "配对失败";
+          return;
+        }
+        pairOverlay.classList.remove("visible");
+        await loadHistory();
+        connectSSE();
+      } catch (e) {
+        pairErr.textContent = "请求失败，请检查网络连接";
+      } finally {
+        pairSubmitBtn.disabled = false;
+      }
+    }
+
+    pairSubmitBtn.addEventListener("click", submitPairCode);
+    pairCodeInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") submitPairCode();
+    });
+
+    resetPairBtn.addEventListener("click", async () => {
+      const data = await apiPost("/api/reset-pair");
+      if (data.state) {
+        appState = data.state;
+        renderAppState();
+        showToast("已刷新配对码，原设备需重新配对");
+      }
+    });
 
     autoPushBtn.addEventListener("click", async () => {
       const data = await apiPost("/api/toggle");
@@ -657,7 +785,23 @@
       themeBtn.textContent = "深色";
     }
 
-    loadHistory().then(connectSSE);
+    async function bootstrap() {
+      try {
+        const res = await fetch("/api/ping", { cache: "no-store" });
+        const ping = await res.json();
+        if (ping.apk_available) pairApkBtn.style.display = "inline-flex";
+        if (ping.requires_pair && !ping.authorized) {
+          pairOverlay.classList.add("visible");
+          setConnectionState("connecting", "等待同 Wi-Fi 配对验证...");
+          return;
+        }
+      } catch (e) {}
+      if (await loadHistory()) {
+        connectSSE();
+      }
+    }
+
+    bootstrap();
   </script>
 </body>
 </html>

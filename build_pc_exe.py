@@ -29,7 +29,10 @@ def main() -> None:
         "--name", "ClipCast-PC",
         "--add-data", f"{ROOT / 'index.html'};.",
         "--add-data", f"{APK_FILE};.",
-        "--hidden-import", "PIL._tkinter_finder",
+        "--exclude-module", "numpy",
+        "--exclude-module", "tkinter",
+        "--exclude-module", "unittest",
+        "--exclude-module", "pydoc",
         "--paths", str(ROOT),
     ]
     import ssl

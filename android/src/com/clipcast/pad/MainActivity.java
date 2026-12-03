@@ -2,6 +2,8 @@ package com.clipcast.pad;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.ActivityManager;
+import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -55,10 +57,14 @@ public class MainActivity extends Activity implements ClipCastService.StateListe
     private Button pullBtn;
     private Button notifPermBtn;
     private Button batteryBtn;
+    private Button hideRecentsBtn;
+    private Button hideNowBtn;
     private TextView galleryTitle;
+    private TextView clearHistoryBtn;
     private LinearLayout recentContainer;
 
     private boolean showPairRow = false;
+    private String lastRenderedGallerySig = "";
 
     private static final class RoundOutlineProvider extends ViewOutlineProvider {
         private final float radiusPx;
@@ -78,6 +84,8 @@ public class MainActivity extends Activity implements ClipCastService.StateListe
         super.onCreate(savedInstanceState);
         try {
             buildUi();
+            applyExcludeFromRecents();
+            ShotHistoryManager.loadIfNeeded(this, ClipCastService.seenIds, this::refreshUi);
             getWindow().getDecorView().post(this::setupSystemBarsSafe);
             requestNotifPermIfNeeded();
         } catch (Throwable err) {
@@ -116,12 +124,15 @@ public class MainActivity extends Activity implements ClipCastService.StateListe
     @Override
     protected void onResume() {
         super.onResume();
+        applyExcludeFromRecents();
         ClipCastService.setListener(this);
+        ShotHistoryManager.loadIfNeeded(this, ClipCastService.seenIds, this::refreshUi);
         refreshUi();
     }
 
     @Override
     protected void onPause() {
+        applyExcludeFromRecents();
         ClipCastService.setListener(null);
         super.onPause();
     }
@@ -321,7 +332,7 @@ public class MainActivity extends Activity implements ClipCastService.StateListe
         topDeck.addView(permCard, permLp);
 
         TextView permHint = new TextView(this);
-        permHint.setText("后台保活与横幅权限（切软件不断线）");
+        permHint.setText("后台保活、横幅与隐身设置");
         permHint.setTextSize(12);
         permHint.setTypeface(null, Typeface.BOLD);
         permHint.setTextColor(TEXT_MUTED);
@@ -335,7 +346,7 @@ public class MainActivity extends Activity implements ClipCastService.StateListe
         notifPermBtn.setStateListAnimator(null);
         notifPermBtn.setOnClickListener(v -> onNotifPermClick());
         LinearLayout.LayoutParams npLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(38));
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(36));
         npLp.bottomMargin = dp(8);
         permCard.addView(notifPermBtn, npLp);
 
@@ -345,17 +356,65 @@ public class MainActivity extends Activity implements ClipCastService.StateListe
         batteryBtn.setTypeface(null, Typeface.BOLD);
         batteryBtn.setStateListAnimator(null);
         batteryBtn.setOnClickListener(v -> onBatteryClick());
-        permCard.addView(batteryBtn, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(38)));
+        LinearLayout.LayoutParams btLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(36));
+        btLp.bottomMargin = dp(8);
+        permCard.addView(batteryBtn, btLp);
 
-        // Gallery Section
+        LinearLayout hideRow = new LinearLayout(this);
+        hideRow.setOrientation(LinearLayout.HORIZONTAL);
+        permCard.addView(hideRow, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        hideRecentsBtn = new Button(this);
+        hideRecentsBtn.setAllCaps(false);
+        hideRecentsBtn.setTextSize(12);
+        hideRecentsBtn.setTypeface(null, Typeface.BOLD);
+        hideRecentsBtn.setStateListAnimator(null);
+        hideRecentsBtn.setOnClickListener(v -> onToggleHideInRecents());
+        LinearLayout.LayoutParams hrLp = new LinearLayout.LayoutParams(0, dp(36), 1.6f);
+        hrLp.rightMargin = dp(6);
+        hideRow.addView(hideRecentsBtn, hrLp);
+
+        hideNowBtn = new Button(this);
+        hideNowBtn.setText("退到后台");
+        hideNowBtn.setAllCaps(false);
+        hideNowBtn.setTextSize(12);
+        hideNowBtn.setTypeface(null, Typeface.BOLD);
+        hideNowBtn.setTextColor(TEXT_MAIN);
+        hideNowBtn.setStateListAnimator(null);
+        hideNowBtn.setBackground(box(BG_SUBTLE, 10, BORDER_LIGHT));
+        hideNowBtn.setOnClickListener(v -> onMoveToBackground());
+        hideRow.addView(hideNowBtn, new LinearLayout.LayoutParams(0, dp(36), 1f));
+
+        // Gallery Header Row
+        LinearLayout galleryHeader = new LinearLayout(this);
+        galleryHeader.setOrientation(LinearLayout.HORIZONTAL);
+        galleryHeader.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams ghLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        ghLp.bottomMargin = dp(10);
+        root.addView(galleryHeader, ghLp);
+
         galleryTitle = new TextView(this);
-        galleryTitle.setText("已收到的电脑截图（点击看大图 · 自动存相册 Pictures/ClipCast）");
+        galleryTitle.setText("已收到的电脑截图（自动持久化保存 · 点击看大图）");
         galleryTitle.setTextSize(14);
         galleryTitle.setTypeface(null, Typeface.BOLD);
         galleryTitle.setTextColor(TEXT_MAIN);
-        galleryTitle.setPadding(dp(2), 0, 0, dp(10));
-        root.addView(galleryTitle);
+        galleryHeader.addView(galleryTitle, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        clearHistoryBtn = new Button(this);
+        clearHistoryBtn.setText("清空记录");
+        clearHistoryBtn.setTextSize(11);
+        clearHistoryBtn.setTextColor(TEXT_MUTED);
+        clearHistoryBtn.setAllCaps(false);
+        clearHistoryBtn.setStateListAnimator(null);
+        clearHistoryBtn.setPadding(dp(10), 0, dp(10), 0);
+        clearHistoryBtn.setBackground(box(BG_CARD, 8, BORDER_LIGHT));
+        clearHistoryBtn.setOnClickListener(v -> onClearHistoryClick());
+        galleryHeader.addView(clearHistoryBtn, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(28)));
 
         recentContainer = new LinearLayout(this);
         recentContainer.setOrientation(LinearLayout.VERTICAL);
@@ -476,19 +535,90 @@ public class MainActivity extends Activity implements ClipCastService.StateListe
         }
     }
 
+    private boolean isHideInRecentsEnabled() {
+        return getSharedPreferences(ClipCastService.PREFS_NAME, MODE_PRIVATE)
+                .getBoolean(ClipCastService.KEY_HIDE_IN_RECENTS, false);
+    }
+
+    private void applyExcludeFromRecents() {
+        boolean hide = isHideInRecentsEnabled();
+        try {
+            ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+            if (am != null) {
+                List<ActivityManager.AppTask> tasks = am.getAppTasks();
+                if (tasks != null) {
+                    for (ActivityManager.AppTask task : tasks) {
+                        task.setExcludeFromRecents(hide);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void onToggleHideInRecents() {
+        boolean next = !isHideInRecentsEnabled();
+        getSharedPreferences(ClipCastService.PREFS_NAME, MODE_PRIVATE)
+                .edit()
+                .putBoolean(ClipCastService.KEY_HIDE_IN_RECENTS, next)
+                .apply();
+        applyExcludeFromRecents();
+        refreshUi();
+        if (next) {
+            Toast.makeText(this, "已开启后台隐藏：切出后最近任务不显示卡片，点桌面图标或通知条可返回", Toast.LENGTH_LONG).show();
+        } else {
+            Toast.makeText(this, "已关闭后台隐藏：将正常显示在最近任务列表中", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void onMoveToBackground() {
+        if (!ClipCastService.isRunning) {
+            saveUrl();
+            startForegroundService(new Intent(this, ClipCastService.class).setAction(ClipCastService.ACTION_START));
+            Toast.makeText(this, "已自动开启后台接收并退入后台运行", Toast.LENGTH_SHORT).show();
+        } else {
+            Toast.makeText(this, isHideInRecentsEnabled() ? "已在后台隐身运行中" : "已退到后台继续接收", Toast.LENGTH_SHORT).show();
+        }
+        applyExcludeFromRecents();
+        moveTaskToBack(true);
+    }
+
+    private void onClearHistoryClick() {
+        new AlertDialog.Builder(this)
+                .setTitle("清空历史记录？")
+                .setMessage("仅清除 ClipCast 列表中的记录，已存入系统相册 Pictures/ClipCast 的截图文件不会被删除。")
+                .setPositiveButton("清空列表", (d, w) -> {
+                    ShotHistoryManager.clearHistory(this, () -> {
+                        lastRenderedGallerySig = "";
+                        refreshUi();
+                        Toast.makeText(this, "已清空列表显示", Toast.LENGTH_SHORT).show();
+                    });
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
     private void openInGallery(Uri uri) {
-        Intent view = new Intent(Intent.ACTION_VIEW)
-                .setDataAndType(uri, "image/png")
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        startActivity(view);
+        try {
+            Intent view = new Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, "image/png")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(view);
+        } catch (Throwable e) {
+            Toast.makeText(this, "无法打开图片，可能已从系统相册删除", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void shareImage(Uri uri) {
-        Intent share = new Intent(Intent.ACTION_SEND)
-                .setType("image/png")
-                .putExtra(Intent.EXTRA_STREAM, uri)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        startActivity(Intent.createChooser(share, "发送截图到其他软件"));
+        try {
+            Intent share = new Intent(Intent.ACTION_SEND)
+                    .setType("image/png")
+                    .putExtra(Intent.EXTRA_STREAM, uri)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(share, "发送截图到其他软件"));
+        } catch (Throwable e) {
+            Toast.makeText(this, "无法分享图片，可能已从系统相册删除", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void showFullscreenPreview(ClipCastService.SavedRecord rec) {
@@ -504,9 +634,9 @@ public class MainActivity extends Activity implements ClipCastService.StateListe
         wrap.addView(top);
 
         TextView infoTxt = new TextView(this);
-        infoTxt.setText(rec.info);
+        infoTxt.setText(rec.info + " · 双击/双指缩放");
         infoTxt.setTextColor(Color.parseColor("#CBD5E1"));
-        infoTxt.setTextSize(14);
+        infoTxt.setTextSize(13);
         top.addView(infoTxt, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         Button galleryBtn = new Button(this);
@@ -543,14 +673,15 @@ public class MainActivity extends Activity implements ClipCastService.StateListe
         top.addView(closeBtn, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, dp(36)));
 
-        ImageView fullImg = new ImageView(this);
-        fullImg.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        if (rec.preview != null && !rec.preview.isRecycled()) {
-            fullImg.setImageBitmap(rec.preview);
-        } else {
-            fullImg.setImageURI(rec.uri);
-        }
-        fullImg.setOnClickListener(v -> dlg.dismiss());
+        ZoomImageView fullImg = new ZoomImageView(this);
+        ShotHistoryManager.loadFullBitmap(this, rec, (bmp, isFullRes) -> {
+            if (dlg.isShowing() && bmp != null && !bmp.isRecycled()) {
+                fullImg.setBitmapSmooth(bmp);
+                if (isFullRes) {
+                    infoTxt.setText(rec.info + " · 原图高清 (双击/双指缩放)");
+                }
+            }
+        });
         LinearLayout.LayoutParams imgLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
         imgLp.topMargin = dp(10);
@@ -572,11 +703,7 @@ public class MainActivity extends Activity implements ClipCastService.StateListe
 
         ImageView iv = new ImageView(this);
         iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        if (rec.preview != null && !rec.preview.isRecycled()) {
-            iv.setImageBitmap(rec.preview);
-        } else {
-            iv.setImageURI(rec.uri);
-        }
+        ShotHistoryManager.bindThumbnail(this, rec, iv);
         iv.setOnClickListener(v -> showFullscreenPreview(rec));
         imgWrap.addView(iv, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(195)));
@@ -689,11 +816,33 @@ public class MainActivity extends Activity implements ClipCastService.StateListe
                 Color.parseColor(batOk ? "#A7F3D0" : "#FDE68A")
         ));
 
-        recentContainer.removeAllViews();
+        boolean hideRecents = isHideInRecentsEnabled();
+        hideRecentsBtn.setText(hideRecents ? "✓ 后台隐藏卡片：开启" : "○ 后台隐藏卡片：关闭");
+        hideRecentsBtn.setTextColor(Color.parseColor(hideRecents ? "#15803D" : "#475569"));
+        hideRecentsBtn.setBackground(box(
+                Color.parseColor(hideRecents ? "#ECFDF5" : "#F1F5F9"),
+                10,
+                Color.parseColor(hideRecents ? "#A7F3D0" : "#E2E8F0")
+        ));
+
         List<ClipCastService.SavedRecord> list;
         synchronized (ClipCastService.recentSaved) {
             list = List.copyOf(ClipCastService.recentSaved);
         }
+        clearHistoryBtn.setVisibility(list.isEmpty() ? View.GONE : View.VISIBLE);
+        galleryTitle.setText(list.isEmpty()
+                ? "已收到的电脑截图（自动存相册 Pictures/ClipCast）"
+                : "已收到的电脑截图（共 " + list.size() + " 张 · 重启不丢失）");
+
+        int sw = getResources().getConfiguration().screenWidthDp;
+        int cols = sw >= 900 ? 3 : (sw >= 560 ? 2 : 1);
+        String sig = list.size() + ":" + (list.isEmpty() ? "empty" : (list.get(0).id + "@" + list.get(0).savedAt)) + ":" + cols;
+        if (sig.equals(lastRenderedGallerySig)) {
+            return;
+        }
+        lastRenderedGallerySig = sig;
+        recentContainer.removeAllViews();
+
         if (list.isEmpty()) {
             LinearLayout emptyCard = new LinearLayout(this);
             emptyCard.setOrientation(LinearLayout.VERTICAL);
@@ -702,7 +851,7 @@ public class MainActivity extends Activity implements ClipCastService.StateListe
             emptyCard.setPadding(dp(24), dp(36), dp(24), dp(36));
 
             TextView empty = new TextView(this);
-            empty.setText("暂未收到新截图\n在电脑按 PixPin 或 Win+Shift+S 截图后，图片会直接显示在这里并同步存入相册。");
+            empty.setText("暂未收到新截图\n在电脑按 PixPin 或 Win+Shift+S 截图后，图片会直接显示在这里并永久留存历史。");
             empty.setGravity(Gravity.CENTER);
             empty.setTextSize(13);
             empty.setTextColor(TEXT_MUTED);
@@ -710,9 +859,6 @@ public class MainActivity extends Activity implements ClipCastService.StateListe
             recentContainer.addView(emptyCard);
             return;
         }
-
-        int sw = getResources().getConfiguration().screenWidthDp;
-        int cols = sw >= 900 ? 3 : (sw >= 560 ? 2 : 1);
 
         for (int i = 0; i < list.size(); i += cols) {
             LinearLayout row = new LinearLayout(this);

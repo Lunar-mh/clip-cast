@@ -56,6 +56,7 @@ public class ClipCastService extends Service {
     public static final String KEY_SERVER_URL = "server_url";
     public static final String KEY_AUTH_TOKEN = "auth_token";
     public static final String KEY_DEVICE_ID = "device_id";
+    public static final String KEY_HIDE_IN_RECENTS = "hide_in_recents";
     public static final String DEFAULT_SERVER_URL = "http://192.168.137.1:18371";
     private static final int DISCOVERY_PORT = 18372;
 
@@ -71,13 +72,13 @@ public class ClipCastService extends Service {
         public final String id;
         public final String info;
         public final Uri uri;
-        public final Bitmap preview;
+        public final long savedAt;
 
-        public SavedRecord(String id, String info, Uri uri, Bitmap preview) {
+        public SavedRecord(String id, String info, Uri uri, long savedAt) {
             this.id = id;
             this.info = info;
             this.uri = uri;
-            this.preview = preview;
+            this.savedAt = savedAt;
         }
     }
 
@@ -105,10 +106,10 @@ public class ClipCastService extends Service {
     public static volatile boolean pausedByPc = false;
     public static volatile String statusText = "未启动后台服务";
     public static final List<SavedRecord> recentSaved = Collections.synchronizedList(new ArrayList<>());
+    public static final Set<String> seenIds = Collections.synchronizedSet(new HashSet<>());
     private static volatile StateListener listener = null;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final Set<String> seenIds = Collections.synchronizedSet(new HashSet<>());
     private volatile boolean stopRequested = false;
     private Thread workerThread = null;
     private HttpURLConnection activeConn = null;
@@ -131,6 +132,7 @@ public class ClipCastService extends Service {
     public void onCreate() {
         super.onCreate();
         createNotificationChannels();
+        ShotHistoryManager.loadIfNeeded(this, seenIds, this::notifyUi);
     }
 
     @Override
@@ -634,14 +636,13 @@ public class ClipCastService extends Service {
         Uri savedUri = savePngToGallery(saveName, pngBytes);
         if (savedUri == null) return;
 
-        Bitmap preview = decodePreviewBitmap(pngBytes, 960);
+        Bitmap cardPreview = ShotHistoryManager.decodeBytesSmart(pngBytes, 1920, 4_000_000);
+        Bitmap notifPreview = decodePreviewBitmap(pngBytes, 960);
         String info = (ts.isEmpty() ? "" : ts + " · ") + width + "×" + height;
-        recentSaved.add(0, new SavedRecord(id, info, savedUri, preview));
-        if (recentSaved.size() > 15) {
-            recentSaved.remove(recentSaved.size() - 1);
-        }
+        SavedRecord record = new SavedRecord(id, info, savedUri, System.currentTimeMillis());
+        ShotHistoryManager.addRecord(this, record, cardPreview != null ? cardPreview : notifPreview);
 
-        showShotNotification(savedUri, width, height, preview);
+        showShotNotification(savedUri, width, height, notifPreview);
         notifyUi();
     }
 

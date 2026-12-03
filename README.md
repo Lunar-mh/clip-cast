@@ -21,11 +21,11 @@
 1. **完全独立运行，零操作自动捕获与多设备定向推送**
    - 电脑端通过 Windows `GetClipboardSequenceNumber` 轻量轮询剪贴板位图及复制的图片文件，捕获延迟 `< 300ms`，SHA-256 自动去重。
    - 基于 Server-Sent Events (`/events`) 毫秒级广播推送，支持手机和平板**同时连接并接收**；断线时客户端后台自动 UDP 重新寻址重连，无需手动重新搜索。
-2. **专属原生安卓客户端 `ClipCast`（~37 KB，零第三方依赖，手机与平板通用）**
-   - 挂载 Android `Foreground Service` (`dataSync`) + `WifiLock` / `WakeLock`，切到 Starnote 等笔记软件不被系统后台冻结。
-   - 收到截图后通过 `MediaStore` 静默无损存入系统相册 `Pictures/ClipCast/`。
+2. **专属原生安卓客户端 `ClipCast`（~50 KB，零第三方依赖，手机与平板通用）**
+   - 挂载 Android `Foreground Service` (`dataSync`) + `WifiLock` / `WakeLock`，切到 Starnote 等笔记软件不被系统后台冻结；支持**「后台隐藏卡片」开关**（开启后从多任务最近任务列表隐藏卡片）与**「退到后台」**一键切换。
+   - 收到截图后通过 `MediaStore` 静默无损存入系统相册 `Pictures/ClipCast/`，同时将最近 **120 条**截图历史（元数据 + 高保真 WebP 缩略图缓存）持久化保存在本地，**关闭或重启 App 后依然完整可见**，并支持一键仅清空列表显示。
    - 弹出高优先级 `BigPictureStyle` 系统横幅通知，直接预览截图缩略图，点击即可查看原图。
-   - 内置浅色卡片风截图画廊与全屏预览弹窗（手机窄屏自动单列、平板横屏多列），支持一键分享到其他 App。
+   - 内置浅色卡片风截图画廊与**高清原图全屏浏览器**（`ZoomImageView` 支持双指捏合缩放、双击放大与拖动，原尺寸解码最高支持 `4096px`，小字板书一样清晰锐利；手机窄屏自动单列、平板横屏多列），支持一键分享到其他 App。
 3. **额外兼容 LocalSend v2（可选备用通道）**
    - 独立运行时完全不需要安装 LocalSend；仅在未连接手机/平板 `ClipCast` 客户端时，作为兼容备选保留了 LocalSend v2 自动发现与静默推图支持。
 4. **Windows 原生系统托盘 + 网页控制台 + 分设备独立开关**
@@ -44,6 +44,7 @@ clip-cast/
 ├── localsend_client.py     # LocalSend v2 协议客户端（mTLS 证书、ARP 快速发现、上传）
 ├── tray_app.py             # Windows 原生 Win32 系统托盘图标与右键菜单
 ├── index.html              # Web 控制台与备用看图页（支持 APK 分发与单张补发）
+├── clipcast.ico            # PC 端及网页端多分辨率品牌图标
 ├── clipcast_ctl.ps1        # 后台单实例启停控制脚本
 ├── start_clipcast.bat      # 一键后台启动
 ├── stop_clipcast.bat       # 一键停止服务
@@ -54,7 +55,9 @@ clip-cast/
 │   ├── res/
 │   └── src/com/clipcast/pad/
 │       ├── ClipCastService.java
-│       └── MainActivity.java
+│       ├── MainActivity.java
+│       ├── ShotHistoryManager.java
+│       └── ZoomImageView.java
 └── PROCESS_LOG.md          # 需求分析、排查演进与上线全过程记录
 ```
 

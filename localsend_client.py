@@ -84,7 +84,12 @@ class LocalSendClient:
         return hashlib.sha256(cert.public_bytes(serialization.Encoding.DER)).hexdigest().upper()
 
     def _build_ssl_context(self) -> ssl.SSLContext:
-        ctx = ssl._create_unverified_context()
+        try:
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        except FileNotFoundError:
+            ctx = ssl._SSLContext.__new__(ssl.SSLContext, ssl.PROTOCOL_TLS_CLIENT)
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
         ctx.load_cert_chain(certfile=str(self.cert_file), keyfile=str(self.key_file))
         return ctx
 

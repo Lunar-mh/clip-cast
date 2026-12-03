@@ -76,29 +76,40 @@ public class MainActivity extends Activity implements ClipCastService.StateListe
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        setupSystemBars();
-        buildUi();
-        requestNotifPermIfNeeded();
+        try {
+            buildUi();
+            getWindow().getDecorView().post(this::setupSystemBarsSafe);
+            requestNotifPermIfNeeded();
+        } catch (Throwable err) {
+            TextView tv = new TextView(this);
+            tv.setPadding(40, 80, 40, 40);
+            tv.setTextColor(Color.RED);
+            tv.setText("ClipCast 启动异常:\n" + err.toString());
+            setContentView(tv);
+        }
     }
 
-    private void setupSystemBars() {
-        Window w = getWindow();
-        w.setStatusBarColor(BG_PAGE);
-        w.setNavigationBarColor(BG_PAGE);
-        if (Build.VERSION.SDK_INT >= 30) {
-            WindowInsetsController ctrl = w.getInsetsController();
-            if (ctrl != null) {
-                ctrl.setSystemBarsAppearance(
-                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
-                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+    private void setupSystemBarsSafe() {
+        try {
+            Window w = getWindow();
+            w.setStatusBarColor(BG_PAGE);
+            w.setNavigationBarColor(BG_PAGE);
+            if (Build.VERSION.SDK_INT >= 30) {
+                WindowInsetsController ctrl = w.getInsetsController();
+                if (ctrl != null) {
+                    ctrl.setSystemBarsAppearance(
+                            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+                            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                    );
+                }
+            } else {
+                w.getDecorView().setSystemUiVisibility(
+                        View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
                 );
             }
-        } else {
-            w.getDecorView().setSystemUiVisibility(
-                    View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-            );
+        } catch (Throwable ignored) {
         }
     }
 
@@ -164,7 +175,7 @@ public class MainActivity extends Activity implements ClipCastService.StateListe
         headerRow.addView(titleBox, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView title = new TextView(this);
-        title.setText("ClipCast Pad");
+        title.setText("ClipCast");
         title.setTextSize(21);
         title.setTypeface(null, Typeface.BOLD);
         title.setTextColor(TEXT_MAIN);

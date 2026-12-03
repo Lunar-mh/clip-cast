@@ -79,3 +79,10 @@
   1. **设备识别与持久化暂停列表**：客户端启动生成持久化 `device_id` 并报送 `Build.MANUFACTURER + Build.MODEL`，服务端记录在线设备并在 `config.json` 持久化 `paused_device_ids`。
   2. **按连接定向派发事件**：`ShotStore` 改用 `@dataclass(eq=False) Subscriber` 追踪每条长连接，广播截图时对被单独暂停的设备定制 `push_status="skipped"`；电脑端可通过托盘菜单或网页控制台胶囊按钮一键切换单台设备。
   3. **后台连续失败自愈**：`ClipCastService` 连续重连失败 2 次自动发起 UDP 广播寻址，当电脑切换 Wi-Fi 或路由器重分配 IP 后可无感重连（若切换至需要重新配对的网络则自动提示）。
+
+### 阶段 6：`v1.4` 手机闪退修复、统一命名与双端独立发布包
+- **手机端闪退根因修复**：
+  1. 定位到 `MainActivity.onCreate()` 在 `setContentView()` 之前过早调用 `getWindow().getInsetsController()`，导致部分手机 ROM 在窗口未就绪时崩溃；已移至 `setContentView` 后的 `decorView.post(...)` 中并加上安全异常保护，改用标准 `Theme.Material.Light.NoActionBar` + XML 状态栏属性。
+  2. 将原先放在 `mipmap-hdpi` 下的矢量 XML 图标替换为全分辨率真实高清 PNG（`mdpi`–`xxxhdpi`），消除部分手机桌面/启动页加载图标时的资源兼容性问题。
+- **统一命名**：安卓端不再限定 `Pad`，统一更名为 **`ClipCast`**（安装包 `ClipCast.apk`，保持原包名支持无损覆盖更新）。
+- **PC 端绿色开箱即用**：适配 `PyInstaller` 打包路径，新增 `build_pc_exe.py` 构建出免安装单文件 **`ClipCast-PC.exe`**（内置 `index.html` 与 `ClipCast.apk`），实现双端无门槛下载即用。

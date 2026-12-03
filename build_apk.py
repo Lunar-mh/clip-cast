@@ -31,7 +31,7 @@ BUILD_TOOLS = SDK_DIR / "build-tools" / "34.0.0"
 PLATFORM_JAR = SDK_DIR / "platforms" / "android-34" / "android.jar"
 
 KEYSTORE = ROOT / "certs" / "android_signing.jks"
-OUT_APK = ROOT / "ClipCastPad.apk"
+OUT_APK = ROOT / "ClipCast.apk"
 
 
 def run(cmd: list[str], env: dict[str, str]) -> None:

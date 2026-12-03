@@ -30,13 +30,39 @@ from PIL import Image, ImageGrab
 from localsend_client import LocalSendClient, LocalSendDevice
 from tray_app import ClipCastTray
 
-BASE_DIR = Path(__file__).resolve().parent
+if getattr(sys, "frozen", False):
+    BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", Path(sys.executable).resolve().parent))
+    BASE_DIR = Path(sys.executable).resolve().parent
+else:
+    BUNDLE_DIR = Path(__file__).resolve().parent
+    BASE_DIR = BUNDLE_DIR
+
 CACHE_DIR = BASE_DIR / "cache"
 CERT_DIR = BASE_DIR / "certs"
 CONFIG_FILE = BASE_DIR / "config.json"
-INDEX_FILE = BASE_DIR / "index.html"
-APK_FILE = BASE_DIR / "ClipCastPad.apk"
+INDEX_FILE = BUNDLE_DIR / "index.html"
 PID_FILE = BASE_DIR / "clipcast.pid"
+
+if sys.stdout is None or sys.stderr is None:
+    try:
+        _log_fh = open(BASE_DIR / "clipcast.log", "a", encoding="utf-8", buffering=1)
+        if sys.stdout is None:
+            sys.stdout = _log_fh
+        if sys.stderr is None:
+            sys.stderr = _log_fh
+    except OSError:
+        pass
+
+
+def resolve_apk_file() -> Optional[Path]:
+    for candidate in (
+        BASE_DIR / "ClipCast.apk",
+        BUNDLE_DIR / "ClipCast.apk",
+        BASE_DIR / "ClipCastPad.apk",
+    ):
+        if candidate.exists() and candidate.is_file():
+            return candidate
+    return None
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif"}
 DEFAULT_PORT = 18371
@@ -496,7 +522,7 @@ class ClipCastController:
                     selected = self.devices[0]
             target_lbl = f"{selected.alias} ({selected.ip})" if selected else ""
             if pad_clients:
-                target_lbl = f"ClipCast Pad ({len(active_pads)}/{len(pad_clients)} 接收中)"
+                target_lbl = f"ClipCast ({len(active_pads)}/{len(pad_clients)} 接收中)"
             d = {
                 "auto_push_enabled": self.auto_push_enabled,
                 "target_fingerprint": selected.fingerprint if selected else self.target_fingerprint,
@@ -506,7 +532,7 @@ class ClipCastController:
                 "pad_app_count": len(pad_clients),
                 "pad_clients": pad_clients,
                 "paused_device_ids": sorted(self.paused_device_ids),
-                "apk_available": APK_FILE.exists(),
+                "apk_available": resolve_apk_file() is not None,
                 "lan_urls": lan_urls,
                 "devices": [dev.to_dict() for dev in self.devices],
                 "sender_alias": "ClipCast (PC)",
@@ -857,18 +883,19 @@ def make_handler(
                     "host": socket.gethostname(),
                     "requires_pair": not is_trusted_local(client_ip),
                     "authorized": self._is_authorized(query),
-                    "apk_available": APK_FILE.exists(),
+                    "apk_available": resolve_apk_file() is not None,
                 })
                 return
 
-            if path == "/download/ClipCastPad.apk":
-                if not APK_FILE.exists():
-                    self.send_error(HTTPStatus.NOT_FOUND, "ClipCastPad.apk not built yet")
+            if path in ("/download/ClipCast.apk", "/download/ClipCastPad.apk"):
+                apk_path = resolve_apk_file()
+                if apk_path is None:
+                    self.send_error(HTTPStatus.NOT_FOUND, "ClipCast.apk not built yet")
                     return
-                apk_bytes = APK_FILE.read_bytes()
+                apk_bytes = apk_path.read_bytes()
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "application/vnd.android.package-archive")
-                self.send_header("Content-Disposition", 'attachment; filename="ClipCastPad.apk"')
+                self.send_header("Content-Disposition", 'attachment; filename="ClipCast.apk"')
                 self.send_header("Content-Length", str(len(apk_bytes)))
                 self.end_headers()
                 self.wfile.write(apk_bytes)

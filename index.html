@@ -370,7 +370,7 @@
       </div>
       <p id="pairErr" style="color: var(--err); min-height: 18px;"></p>
       <div style="margin-top: 12px;">
-        <a id="pairApkBtn" class="btn btn-ok" href="/download/ClipCastPad.apk" style="display:none;">下载平板 App (ClipCastPad.apk)</a>
+        <a id="pairApkBtn" class="btn btn-ok" href="/download/ClipCast.apk" style="display:none;">下载安卓客户端 (ClipCast.apk)</a>
       </div>
     </div>
   </div>
@@ -392,7 +392,7 @@
         </select>
         <button id="scanBtn" type="button">扫描设备</button>
         <button id="pushNowBtn" type="button" class="btn-primary" disabled>推送此图到平板</button>
-        <a id="apkBtn" class="btn btn-ok" href="/download/ClipCastPad.apk" style="display:none;">下载平板 App</a>
+        <a id="apkBtn" class="btn btn-ok" href="/download/ClipCast.apk" style="display:none;">下载安卓 App</a>
         <a id="downloadBtn" class="btn" href="#" download aria-disabled="true">保存原图</a>
         <button id="zoomBtn" type="button" disabled>1:1</button>
         <button id="themeBtn" type="button">浅色</button>
@@ -515,10 +515,10 @@
       apkBtn.style.display = appState.apk_available ? "inline-flex" : "none";
 
       if (appState.pad_app_connected) {
-        padAppHint.textContent = `ClipCast Pad 已在线 (${appState.pad_app_count} 台)`;
+        padAppHint.textContent = `移动端已在线 (${appState.pad_app_count} 台)`;
         padAppHint.style.color = "var(--ok)";
       } else {
-        padAppHint.textContent = "在平板点「下载平板 App」安装";
+        padAppHint.textContent = "在手机/平板点「下载安卓 App」安装";
         padAppHint.style.color = "var(--muted)";
       }
 

@@ -1,0 +1,663 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes" />
+  <meta name="theme-color" content="#0f1419" />
+  <title>ClipCast · 电脑截图实时推平板</title>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --surface: #171e26;
+      --surface-2: #1f2935;
+      --border: #2a3644;
+      --text: #eef3f8;
+      --muted: #8ea0b5;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --err: #ef4444;
+      --shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+    }
+
+    body.light {
+      --bg: #f3f5f8;
+      --surface: #ffffff;
+      --surface-2: #e9eef4;
+      --border: #d5dde7;
+      --text: #141c24;
+      --muted: #5a6b7e;
+      --shadow: 0 8px 24px rgba(15, 23, 42, 0.1);
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      overflow: hidden;
+    }
+
+    .app {
+      display: flex;
+      flex-direction: column;
+      height: 100dvh;
+      width: 100%;
+    }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 14px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .status-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 999px;
+      background: var(--warn);
+      box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.2);
+      flex-shrink: 0;
+    }
+
+    .status-dot.online {
+      background: var(--ok);
+      box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.22);
+    }
+
+    .status-dot.offline {
+      background: var(--err);
+      box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.22);
+    }
+
+    .title-group { display: flex; flex-direction: column; min-width: 0; }
+    .title { font-size: 15px; font-weight: 700; white-space: nowrap; }
+    .meta { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    select, button, .btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      padding: 7px 12px;
+      border-radius: 9px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      user-select: none;
+    }
+
+    select { max-width: 230px; }
+
+    button:active, .btn:active { transform: scale(0.97); }
+    .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-ok { background: rgba(34, 197, 94, 0.14); border-color: rgba(34, 197, 94, 0.5); color: var(--ok); }
+    .btn-warn { background: rgba(245, 158, 11, 0.14); border-color: rgba(245, 158, 11, 0.5); color: var(--warn); }
+    .btn[aria-disabled="true"], button:disabled { opacity: 0.45; pointer-events: none; }
+
+    .push-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 7px 14px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+      flex-shrink: 0;
+      flex-wrap: wrap;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .badge.delivered { background: rgba(34, 197, 94, 0.16); color: var(--ok); }
+    .badge.failed { background: rgba(239, 68, 68, 0.16); color: var(--err); }
+    .badge.pending { background: rgba(59, 130, 246, 0.16); color: var(--accent); }
+    .badge.skipped { background: rgba(142, 160, 181, 0.16); color: var(--muted); }
+
+    .stage {
+      flex: 1;
+      min-height: 0;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 14px;
+      overflow: auto;
+    }
+
+    .stage.flash { animation: flashBorder 0.6s ease; }
+    @keyframes flashBorder {
+      0% { box-shadow: inset 0 0 0 4px rgba(59, 130, 246, 0.85); }
+      100% { box-shadow: inset 0 0 0 0 rgba(59, 130, 246, 0); }
+    }
+
+    .empty-state {
+      max-width: 500px;
+      text-align: center;
+      padding: 26px 22px;
+      border-radius: 16px;
+      background: var(--surface);
+      border: 1px dashed var(--border);
+      box-shadow: var(--shadow);
+    }
+
+    .empty-state h2 { margin: 0 0 10px; font-size: 18px; }
+    .empty-state p { margin: 6px 0; font-size: 13px; line-height: 1.65; color: var(--muted); }
+    .kbd {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 12px;
+    }
+
+    .viewer-wrap { display: none; max-width: 100%; max-height: 100%; align-items: center; justify-content: center; }
+    .viewer-wrap.visible { display: flex; }
+
+    .viewer-img {
+      max-width: 100%;
+      max-height: calc(100dvh - 210px);
+      object-fit: contain;
+      border-radius: 10px;
+      box-shadow: var(--shadow);
+      background: #fff;
+      cursor: zoom-in;
+    }
+
+    .viewer-img.zoomed { max-width: none; max-height: none; cursor: zoom-out; }
+
+    .toast {
+      position: fixed;
+      top: 98px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-10px);
+      background: rgba(15, 23, 42, 0.92);
+      color: #fff;
+      padding: 8px 16px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+      z-index: 50;
+    }
+
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    .tray {
+      flex-shrink: 0;
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+      padding: 8px 12px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      overflow-x: auto;
+      min-height: 82px;
+    }
+
+    .tray-empty { font-size: 12px; color: var(--muted); padding-left: 6px; }
+
+    .thumb {
+      flex: 0 0 auto;
+      width: 102px;
+      height: 64px;
+      border-radius: 8px;
+      overflow: hidden;
+      border: 2px solid transparent;
+      background: var(--surface-2);
+      position: relative;
+      cursor: pointer;
+    }
+
+    .thumb.active { border-color: var(--accent); }
+    .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+    .thumb-dot {
+      position: absolute;
+      left: 5px;
+      top: 5px;
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      background: var(--muted);
+      box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.45);
+    }
+
+    .thumb-dot.delivered { background: var(--ok); }
+    .thumb-dot.failed { background: var(--err); }
+    .thumb-dot.pending { background: var(--accent); }
+
+    .thumb-time {
+      position: absolute;
+      right: 4px;
+      bottom: 3px;
+      font-size: 10px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: rgba(0, 0, 0, 0.65);
+      color: #fff;
+    }
+
+    @media (max-width: 720px) {
+      .topbar { padding: 8px 10px; }
+      select, button, .btn { padding: 6px 10px; font-size: 12px; }
+      .viewer-img { max-height: calc(100dvh - 230px); }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span id="statusDot" class="status-dot"></span>
+        <div class="title-group">
+          <div class="title">ClipCast · 电脑截图自动推平板</div>
+          <div id="metaInfo" class="meta">正在连接服务...</div>
+        </div>
+      </div>
+
+      <div class="controls">
+        <button id="autoPushBtn" type="button" class="btn-ok">自动推平板: 开启</button>
+        <select id="deviceSelect" title="选择接收截图的 LocalSend 设备">
+          <option value="">正在扫描平板 LocalSend...</option>
+        </select>
+        <button id="scanBtn" type="button">扫描设备</button>
+        <button id="pushNowBtn" type="button" class="btn-primary" disabled>推送此图到平板</button>
+        <a id="apkBtn" class="btn btn-ok" href="/download/ClipCastPad.apk" style="display:none;">下载平板 App</a>
+        <a id="downloadBtn" class="btn" href="#" download aria-disabled="true">保存原图</a>
+        <button id="zoomBtn" type="button" disabled>1:1</button>
+        <button id="themeBtn" type="button">浅色</button>
+      </div>
+    </header>
+
+    <div class="push-banner">
+      <div>
+        <span>当前截图推送状态：</span>
+        <span id="shotPushBadge" class="badge skipped">暂无截图</span>
+        <span id="shotPushMsg" style="color: var(--muted); margin-left: 6px;"></span>
+      </div>
+      <div id="padAppHint" style="color: var(--muted);">
+        安装 ClipCast Pad 后切其他软件也可后台自动保存与横幅弹窗
+      </div>
+    </div>
+
+    <main id="stage" class="stage">
+      <div id="emptyState" class="empty-state">
+        <h2>等待电脑端截图</h2>
+        <p>电脑用 <b>PixPin</b>（按 <span class="kbd">Ctrl+C</span> / 完成）或 <span class="kbd">Win + Shift + S</span> 截图，自动推送至平板 LocalSend 并存入相册。</p>
+        <p>不想推送时可随时在右下角托盘图标或上方点「自动推平板: 暂停」。</p>
+      </div>
+
+      <div id="viewerWrap" class="viewer-wrap">
+        <img id="viewerImg" class="viewer-img" alt="最新截图" />
+      </div>
+    </main>
+
+    <footer id="tray" class="tray">
+      <span class="tray-empty">暂无历史截图（最多保留最近 20 张）</span>
+    </footer>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const statusDot = document.getElementById("statusDot");
+    const metaInfo = document.getElementById("metaInfo");
+    const autoPushBtn = document.getElementById("autoPushBtn");
+    const deviceSelect = document.getElementById("deviceSelect");
+    const scanBtn = document.getElementById("scanBtn");
+    const pushNowBtn = document.getElementById("pushNowBtn");
+    const apkBtn = document.getElementById("apkBtn");
+    const padAppHint = document.getElementById("padAppHint");
+    const downloadBtn = document.getElementById("downloadBtn");
+    const zoomBtn = document.getElementById("zoomBtn");
+    const themeBtn = document.getElementById("themeBtn");
+    const shotPushBadge = document.getElementById("shotPushBadge");
+    const shotPushMsg = document.getElementById("shotPushMsg");
+    const stage = document.getElementById("stage");
+    const emptyState = document.getElementById("emptyState");
+    const viewerWrap = document.getElementById("viewerWrap");
+    const viewerImg = document.getElementById("viewerImg");
+    const tray = document.getElementById("tray");
+    const toast = document.getElementById("toast");
+
+    let items = [];
+    let currentId = null;
+    let appState = { auto_push_enabled: true, devices: [], target_fingerprint: "", scanning: false };
+    let isZoomed = false;
+    let toastTimer = null;
+    let es = null;
+
+    const STATUS_TEXT = {
+      delivered: "已送达平板",
+      failed: "未送达",
+      pending: "发送中...",
+      skipped: "未自动推送",
+    };
+
+    function showToast(text) {
+      toast.textContent = text;
+      toast.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toast.classList.remove("show"), 2200);
+    }
+
+    function setConnectionState(state, detail) {
+      statusDot.classList.remove("online", "offline");
+      if (state === "online") statusDot.classList.add("online");
+      if (state === "offline") statusDot.classList.add("offline");
+      if (detail) metaInfo.textContent = detail;
+    }
+
+    function formatSize(bytes) {
+      if (!bytes) return "";
+      if (bytes < 1024) return bytes + " B";
+      if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
+      return (bytes / (1024 * 1024)).toFixed(2) + " MB";
+    }
+
+    function renderAppState() {
+      const enabled = !!appState.auto_push_enabled;
+      autoPushBtn.textContent = enabled ? "自动推平板: 开启" : "自动推平板: 已暂停";
+      autoPushBtn.classList.toggle("btn-ok", enabled);
+      autoPushBtn.classList.toggle("btn-warn", !enabled);
+
+      scanBtn.disabled = !!appState.scanning;
+      scanBtn.textContent = appState.scanning ? "扫描中..." : "扫描设备";
+      apkBtn.style.display = appState.apk_available ? "inline-flex" : "none";
+      if (appState.pad_app_connected) {
+        padAppHint.textContent = `ClipCast Pad 已在线 (${appState.pad_app_count} 台) · 自动存入平板相册并弹窗`;
+        padAppHint.style.color = "var(--ok)";
+      } else {
+        padAppHint.textContent = "在平板浏览器点击「下载平板 App」安装并开启后台接收";
+        padAppHint.style.color = "var(--muted)";
+      }
+
+      deviceSelect.innerHTML = "";
+      const devs = Array.isArray(appState.devices) ? appState.devices : [];
+      if (devs.length === 0) {
+        const opt = document.createElement("option");
+        opt.value = "";
+        opt.textContent = appState.scanning ? "正在扫描平板..." : "未发现 LocalSend 设备";
+        deviceSelect.appendChild(opt);
+      } else {
+        for (const d of devs) {
+          const opt = document.createElement("option");
+          opt.value = d.fingerprint;
+          opt.textContent = `${d.alias} (${d.ip})`;
+          if (d.fingerprint === appState.target_fingerprint) opt.selected = true;
+          deviceSelect.appendChild(opt);
+        }
+      }
+    }
+
+    function renderSelected() {
+      const item = items.find(x => x.id === currentId) || items[0];
+      if (!item) {
+        emptyState.style.display = "block";
+        viewerWrap.classList.remove("visible");
+        downloadBtn.setAttribute("aria-disabled", "true");
+        downloadBtn.href = "#";
+        zoomBtn.disabled = true;
+        pushNowBtn.disabled = true;
+        shotPushBadge.className = "badge skipped";
+        shotPushBadge.textContent = "暂无截图";
+        shotPushMsg.textContent = "";
+        renderTray();
+        return;
+      }
+
+      currentId = item.id;
+      emptyState.style.display = "none";
+      viewerWrap.classList.add("visible");
+      if (viewerImg.getAttribute("data-id") !== item.id) {
+        viewerImg.src = item.url;
+        viewerImg.setAttribute("data-id", item.id);
+        isZoomed = false;
+        viewerImg.classList.remove("zoomed");
+        zoomBtn.textContent = "1:1";
+      }
+      zoomBtn.disabled = false;
+      pushNowBtn.disabled = false;
+
+      downloadBtn.href = item.url + "?download=1";
+      downloadBtn.setAttribute("download", item.filename || ("screenshot_" + item.id + ".png"));
+      downloadBtn.removeAttribute("aria-disabled");
+
+      const st = item.push_status || "skipped";
+      shotPushBadge.className = "badge " + st;
+      shotPushBadge.textContent = STATUS_TEXT[st] || st;
+      shotPushMsg.textContent = item.push_message || "";
+
+      const statusPrefix = statusDot.classList.contains("online") ? "服务正常" : "重连中";
+      metaInfo.textContent = `${statusPrefix} · ${item.ts} · ${item.width}×${item.height} · ${formatSize(item.size_bytes)}`;
+
+      renderTray();
+    }
+
+    function renderTray() {
+      if (items.length === 0) {
+        tray.innerHTML = '<span class="tray-empty">暂无历史截图（最多保留最近 20 张）</span>';
+        return;
+      }
+      tray.innerHTML = "";
+      for (const item of items) {
+        const div = document.createElement("div");
+        div.className = "thumb" + (item.id === currentId ? " active" : "");
+        const img = document.createElement("img");
+        img.src = item.url;
+        img.loading = "lazy";
+        img.alt = item.ts;
+
+        const dot = document.createElement("span");
+        dot.className = "thumb-dot " + (item.push_status || "skipped");
+
+        const badge = document.createElement("span");
+        badge.className = "thumb-time";
+        badge.textContent = item.ts;
+
+        div.appendChild(img);
+        div.appendChild(dot);
+        div.appendChild(badge);
+        div.addEventListener("click", () => {
+          currentId = item.id;
+          renderSelected();
+        });
+        tray.appendChild(div);
+      }
+    }
+
+    function upsertItem(item, isNewEvent) {
+      const idx = items.findIndex(x => x.id === item.id);
+      if (idx !== -1) {
+        items[idx] = item;
+      } else {
+        items.unshift(item);
+        if (items.length > 20) items.length = 20;
+        if (isNewEvent) {
+          currentId = item.id;
+          stage.classList.remove("flash");
+          void stage.offsetWidth;
+          stage.classList.add("flash");
+        }
+      }
+      renderSelected();
+    }
+
+    async function apiPost(url, body = {}) {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return res.json();
+    }
+
+    async function loadHistory() {
+      try {
+        const res = await fetch("/api/history", { cache: "no-store" });
+        const data = await res.json();
+        items = Array.isArray(data.items) ? data.items : [];
+        if (data.state) {
+          appState = data.state;
+          renderAppState();
+        }
+        if (items.length > 0 && !items.some(x => x.id === currentId)) {
+          currentId = items[0].id;
+        }
+        renderSelected();
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    function connectSSE() {
+      if (es) es.close();
+      setConnectionState("connecting", "正在连接服务...");
+      es = new EventSource("/events");
+
+      es.onopen = () => {
+        setConnectionState("online");
+        renderSelected();
+      };
+
+      es.addEventListener("state", (ev) => {
+        try {
+          appState = JSON.parse(ev.data);
+          renderAppState();
+        } catch (err) {}
+      });
+
+      es.addEventListener("shot", (ev) => {
+        try {
+          const item = JSON.parse(ev.data);
+          upsertItem(item, true);
+        } catch (err) {}
+      });
+
+      es.addEventListener("shot_update", (ev) => {
+        try {
+          const item = JSON.parse(ev.data);
+          upsertItem(item, false);
+          if (item.id === currentId && item.push_status === "delivered") {
+            showToast(item.push_message || "已送达平板");
+          } else if (item.id === currentId && item.push_status === "failed") {
+            showToast(item.push_message || "推送失败");
+          }
+        } catch (err) {}
+      });
+
+      es.onerror = () => {
+        setConnectionState("offline", "连接中断，正在自动重连...");
+      };
+    }
+
+    autoPushBtn.addEventListener("click", async () => {
+      const data = await apiPost("/api/toggle");
+      if (data.state) {
+        appState = data.state;
+        renderAppState();
+        showToast(appState.auto_push_enabled ? "已开启自动推平板" : "已暂停自动推平板");
+      }
+    });
+
+    scanBtn.addEventListener("click", async () => {
+      scanBtn.disabled = true;
+      scanBtn.textContent = "扫描中...";
+      const data = await apiPost("/api/scan");
+      if (data.state) {
+        appState = data.state;
+        renderAppState();
+      }
+      showToast(`已发现 ${appState.devices.length} 台设备`);
+    });
+
+    deviceSelect.addEventListener("change", async () => {
+      const fp = deviceSelect.value;
+      if (!fp) return;
+      const data = await apiPost("/api/select-device", { fingerprint: fp });
+      if (data.state) {
+        appState = data.state;
+        renderAppState();
+      }
+    });
+
+    pushNowBtn.addEventListener("click", async () => {
+      if (!currentId) return;
+      pushNowBtn.disabled = true;
+      const data = await apiPost("/api/push-shot", { id: currentId });
+      pushNowBtn.disabled = false;
+      if (data.item) upsertItem(data.item, false);
+      showToast(data.message || (data.ok ? "已推送至平板" : "推送失败"));
+    });
+
+    function toggleZoom() {
+      if (!viewerImg.src) return;
+      isZoomed = !isZoomed;
+      viewerImg.classList.toggle("zoomed", isZoomed);
+      zoomBtn.textContent = isZoomed ? "适应" : "1:1";
+    }
+
+    viewerImg.addEventListener("click", toggleZoom);
+    zoomBtn.addEventListener("click", toggleZoom);
+
+    themeBtn.addEventListener("click", () => {
+      const isLight = document.body.classList.toggle("light");
+      themeBtn.textContent = isLight ? "深色" : "浅色";
+      localStorage.setItem("clipcast_theme", isLight ? "light" : "dark");
+    });
+
+    if (localStorage.getItem("clipcast_theme") === "light") {
+      document.body.classList.add("light");
+      themeBtn.textContent = "深色";
+    }
+
+    loadHistory().then(connectSSE);
+  </script>
+</body>
+</html>

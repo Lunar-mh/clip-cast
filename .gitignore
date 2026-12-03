@@ -1,0 +1,19 @@
+# Python / Runtime
+__pycache__/
+*.py[cod]
+clipcast.pid
+config.json
+cache/
+certs/
+
+# Android Build Artifacts
+android/build/
+*.apk
+*.idsig
+*.jks
+*.keystore
+
+# Logs & Temp
+*.log
+.DS_Store
+Thumbs.db

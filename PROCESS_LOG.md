@@ -1,0 +1,55 @@
+# ClipCast 开发与部署全过程记录
+
+本文档记录了从最初设备互联痛点排查到最终建成 **PC 截图后台实时推送至 Android 平板** 完整工具链的全过程、关键技术决策与实测踩坑总结。
+
+---
+
+## 一、需求背景与设备现状分析
+
+- **核心需求**：在 Windows 电脑上截图后，Android 平板（`OPPO Pad 5`）在不切出当前笔记/办公软件的前提下，实时自动接收截图（弹窗通知提醒 + 自动保存进系统相册）。
+- **网络拓扑**：PC 连接学校无线网，同时开启 Windows **移动热点**（`192.168.137.1`），手机与平板均接入该热点（平板网段 `192.168.137.x`）。
+- **为什么未采用原厂多屏互联**：
+  1. 手机已占用 PC 端互联通道，平板协议握手阶段上报 `is_support_multi_conn: false` 引发单连接互斥冲突，无法同时连接手机与平板；
+  2. PC 端跨屏剪贴板机制主要面向粘贴触发与拖拽传文件，缺少“PC 截完图后平板自动弹窗并存图”的流转逻辑。
+
+---
+
+## 二、方案演进与踩坑实录
+
+### 阶段 1：Web 实时看板原型（SSE 直连）
+- **实现**：编写 `clipcast_server.py`，通过 `user32.GetClipboardSequenceNumber()` 250ms 轻量轮询剪贴板，捕获图片或图片文件后转存 PNG 并借助 SSE (`/events`) 推送给局域网网页 `index.html`。
+- **安全隔离**：由于 PC 同时连接外部公共无线网，服务端在请求入口强制校验客户端来源 IP，仅放行 `127.0.0.1` 与热点网段 `192.168.137.0/24`，其余接口请求统一拒绝 (`403 Forbidden`)。
+- **局限**：平板切出浏览器进入其他 App 后，标签页进入后台被挂起，且移动浏览器不支持在后台静默向相册写入多张图片。
+
+### 阶段 2：LocalSend v2 自动静默推图 + Win32 原生托盘
+- **实现**：
+  - 实现 `localsend_client.py` 对接 LocalSend v2 REST API（`/info`、`/prepare-upload`、`/upload`）；
+  - 实测发现 LocalSend 默认开启了**双向 TLS (mTLS)**，无客户端证书会触发 `TLSV13_ALERT_CERTIFICATE_REQUIRED`，因此在本地自动生成持久化自签证书并计算 DER SHA-256 指纹；
+  - 将子网扫描优化为“优先探测已知 IP 与本地 `arp -a` 热点邻居”，将设备发现耗时从近 10 秒压降至 `~0.1–1.8s`；
+  - 使用纯 `ctypes` Win32 API（`Shell_NotifyIconW` + `CreateIconIndirect` + `TaskbarCreated` 重建监听）构建无第三方依赖的 `tray_app.py`，并在 64 位 Python 下补全全部 `argtypes` / `restype` 避免句柄溢出。
+- **实测卡点**：
+  - 平板 LocalSend 在前台停留时可正常接收；
+  - **一旦切到其他软件，Android/ColorOS 会在短时间内冻结未挂前台服务的 LocalSend 进程与 `53317` 监听端口**，导致后台截图推图超时失败。
+
+### 阶段 3：自研极简原生安卓客户端 `ClipCast Pad`（根治后台断连）
+- **决策**：从源头解决后台保活与系统相册写入问题，构建原生 Android 客户端，反过来由平板主动维持带心跳保活的 SSE 长连接。
+- **编译环境搭建**：
+  - 复用本机 JDK 21，下载精简版 Android `commandlinetools`，仅安装 `platforms;android-34` 与 `build-tools;34.0.0`；
+  - 编写 `build_apk.py`，直接串联 `aapt2`、`javac`、`d8`、`zipalign`、`apksigner`，**无需 Gradle 即可在数秒内编出 ~29 KB 的签名 APK**。
+- **客户端关键设计 (`v1.0` -> `v1.1`)**：
+  1. **后台保活**：`ClipCastService` 声明 `foregroundServiceType="dataSync"`，配合低打扰常驻保活通知、`WifiLock` 与 `PARTIAL_WAKE_LOCK`，以及前端引导一键关闭电池优化。
+  2. **相册直写与通知大图防崩溃**：通过 `MediaStore.Images.Media` (`IS_PENDING` 原子写入 `Pictures/ClipCast`) 自动入库相册；生成 `Notification.BigPictureStyle` 横幅预览图时按最大边 `960px` 进行 `inSampleSize` 降采样，防止高分辨率截图突破 Binder IPC 事务大小限制，而落盘相册仍保持 100% 原始无损字节。
+  3. **基线去重与全局暂停联动**：连接 `/events?client=pad_app` 前先拉取历史列表作为基线，不回放旧图；PC 端托盘点击“暂停自动推送”时标为 `skipped`，平板端同步跳过保存。
+  4. **界面与看图优化 (`v1.1`)**：
+     - 切换 `Theme.DeviceDefault.Light.NoActionBar` 与浅色沉浸式状态栏，消除深浅割裂与状态栏遮挡；
+     - 避免 `R8/d8` 对 JDK 21 局部匿名内部类的解析异常，将圆角裁剪抽取为静态内部类 `RoundOutlineProvider`；
+     - 将底部列表升级为自适应 2–3 列**截图预览画廊卡片**，支持 App 内全屏高清看图、一键打开系统相册或分享至笔记软件。
+
+---
+
+## 三、开源脱敏与 GitHub 发布记录
+
+在发布至 GitHub 公共仓库前执行了以下检查与脱敏处理：
+1. 添加 `.gitignore`，严格排除本地 TLS 私钥与签名密钥（`certs/`、`*.jks`）、个人截图缓存（`cache/`）、设备指纹配置（`config.json`）、PID 与编译中间产物（`android/build/`、`*.apk`、`*.idsig`）。
+2. 将 `clipcast_ctl.ps1` 与 `build_apk.py` 中的本地路径改写为基于环境变量（`$env:USERPROFILE`、`ANDROID_HOME`、`JAVA_HOME`）的通用探测逻辑。
+3. 使用 `gh` CLI 创建公共仓库，推送源码与文档，并将编译验证后的 `ClipCastPad.apk` 通过 GitHub Release (`v1.1`) 对外分发。

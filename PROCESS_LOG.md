@@ -52,4 +52,15 @@
 在发布至 GitHub 公共仓库前执行了以下检查与脱敏处理：
 1. 添加 `.gitignore`，严格排除本地 TLS 私钥与签名密钥（`certs/`、`*.jks`）、个人截图缓存（`cache/`）、设备指纹配置（`config.json`）、PID 与编译中间产物（`android/build/`、`*.apk`、`*.idsig`）。
 2. 将 `clipcast_ctl.ps1` 与 `build_apk.py` 中的本地路径改写为基于环境变量（`$env:USERPROFILE`、`ANDROID_HOME`、`JAVA_HOME`）的通用探测逻辑。
-3. 使用 `gh` CLI 创建公共仓库，推送源码与文档，并将编译验证后的 `ClipCastPad.apk` 通过 GitHub Release (`v1.1`) 对外分发。
+3. 使用 `gh` CLI 创建公共仓库，推送源码与文档，并将编译验证后的 `ClipCastPad.apk` 通过 GitHub Release (`v1.1`) 对外分发：
+   - **GitHub 公共仓库**：`https://github.com/Lunar-mh/clip-cast`
+   - **默认分支**：`main`
+   - **首个提交**：`43b9738`（18 个文件，含服务端、Windows 托盘、Web 控制台、Android 客户端源码与工程文档）
+   - **Release 安装包发布**：`https://github.com/Lunar-mh/clip-cast/releases/tag/v1.1`（附带签名编译产物 `ClipCastPad.apk`）
+   - **执行步骤回顾**：
+     1. `git init -b main` 初始化本地 Git 仓库并核验 `.gitignore` 过滤效果；
+     2. `python build_apk.py` 复验脱敏后编译签名流程通过（`29229 bytes`）；
+     3. `gh auth setup-git` 配置 HTTPS Git 凭据；
+     4. `git commit` 提交源码与记录文档；
+     5. `gh repo create clip-cast --public --source=. --remote=origin --push` 创建公共仓库并推送 `main`；
+     6. `gh release create v1.1 ClipCastPad.apk` 创建正式发布版本并上传 APK。

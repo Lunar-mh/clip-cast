@@ -71,7 +71,7 @@ python clipcast_server.py
 ### 3. 安装与使用平板端（ClipCast Pad）
 
 1. 让平板连接电脑热点。
-2. 前往本仓库 **Releases** 下载 `ClipCastPad.apk`，或直接在平板浏览器打开 `http://192.168.137.1:18371` 点击顶部 **「下载平板 App」** 安装。
+2. 前往本仓库 [Releases (v1.1)](https://github.com/Lunar-mh/clip-cast/releases/tag/v1.1) 下载 `ClipCastPad.apk`，或直接在平板浏览器打开 `http://192.168.137.1:18371` 点击顶部 **「下载平板 App」** 安装。
 3. 打开 **ClipCast Pad**：
    - 点击 **「开启后台自动接收」**；
    - 按界面按钮授权 **通知横幅权限** 与 **关闭电池优化（防杀后台）**。

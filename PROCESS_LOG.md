@@ -85,4 +85,4 @@
   1. 定位到 `MainActivity.onCreate()` 在 `setContentView()` 之前过早调用 `getWindow().getInsetsController()`，导致部分手机 ROM 在窗口未就绪时崩溃；已移至 `setContentView` 后的 `decorView.post(...)` 中并加上安全异常保护，改用标准 `Theme.Material.Light.NoActionBar` + XML 状态栏属性。
   2. 将原先放在 `mipmap-hdpi` 下的矢量 XML 图标替换为全分辨率真实高清 PNG（`mdpi`–`xxxhdpi`），消除部分手机桌面/启动页加载图标时的资源兼容性问题。
 - **统一命名**：安卓端不再限定 `Pad`，统一更名为 **`ClipCast`**（安装包 `ClipCast.apk`，保持原包名支持无损覆盖更新）。
-- **PC 端绿色开箱即用**：适配 `PyInstaller` 打包路径，新增 `build_pc_exe.py` 构建出免安装单文件 **`ClipCast-PC.exe`**（内置 `index.html` 与 `ClipCast.apk`），实现双端无门槛下载即用。
+- **PC 端绿色开箱即用与四端图标统一**：适配 `PyInstaller` 打包路径，新增 `build_pc_exe.py` 构建出免安装单文件 **`ClipCast-PC.exe`**（内置 `index.html`、`ClipCast.apk` 与多分辨率 `clipcast.ico`），在 `tray_app.py` 与网页端复用统一的 8 倍超采样品牌图标渲染逻辑，解决默认 Python 图标问题并完成双端 Release 分发。

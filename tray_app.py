@@ -1,5 +1,6 @@
 import ctypes
 from ctypes import wintypes
+from pathlib import Path
 import threading
 import webbrowser
 from typing import Callable
@@ -163,15 +164,73 @@ kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
 kernel32.GetModuleHandleW.restype = wintypes.HINSTANCE
 
 
+def render_brand_icon(size: int, active: bool = True) -> Image.Image:
+    """Render crisp supersampled ClipCast brand icon matching the Android client."""
+    canvas = max(size * 8, 512)
+    img = Image.new("RGBA", (canvas, canvas), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+
+    bg = (29, 100, 232, 255) if active else (100, 116, 139, 255)
+    pad = round(canvas * 0.06)
+    radius = round(canvas * 0.24)
+    draw.rounded_rectangle([pad, pad, canvas - pad, canvas - pad], radius=radius, fill=bg)
+
+    # Outer white photo frame + inner cutout in bg color
+    fx0, fy0 = round(canvas * 0.23), round(canvas * 0.27)
+    fx1, fy1 = round(canvas * 0.77), round(canvas * 0.73)
+    draw.rounded_rectangle([fx0, fy0, fx1, fy1], radius=round(canvas * 0.075), fill=(255, 255, 255, 255))
+
+    inset = round(canvas * 0.068)
+    draw.rounded_rectangle(
+        [fx0 + inset, fy0 + inset, fx1 - inset, fy1 - inset],
+        radius=round(canvas * 0.025),
+        fill=bg,
+    )
+
+    # Twin mountain peaks inside frame
+    base_y = round(canvas * 0.635)
+    draw.polygon(
+        [
+            (round(canvas * 0.335), base_y),
+            (round(canvas * 0.468), round(canvas * 0.445)),
+            (round(canvas * 0.595), base_y),
+        ],
+        fill=(255, 255, 255, 255),
+    )
+    draw.polygon(
+        [
+            (round(canvas * 0.495), base_y),
+            (round(canvas * 0.588), round(canvas * 0.505)),
+            (round(canvas * 0.670), base_y),
+        ],
+        fill=(255, 255, 255, 255),
+    )
+
+    # Status dot badge at bottom-right
+    cx, cy = round(canvas * 0.815), round(canvas * 0.815)
+    r_outer = round(canvas * 0.140)
+    r_inner = round(canvas * 0.096)
+    draw.ellipse([cx - r_outer, cy - r_outer, cx + r_outer, cy + r_outer], fill=(255, 255, 255, 255))
+    dot = (34, 197, 94, 255) if active else (245, 158, 11, 255)
+    draw.ellipse([cx - r_inner, cy - r_inner, cx + r_inner, cy + r_inner], fill=dot)
+
+    if size != canvas:
+        img = img.resize((size, size), Image.Resampling.LANCZOS)
+    return img
+
+
+def build_ico_file(output_path: Path, active: bool = True) -> Path:
+    """Generate a multi-resolution Windows .ico file for the PC executable and shortcuts."""
+    base = render_brand_icon(256, active=active)
+    sizes = [(256, 256), (128, 128), (64, 64), (48, 48), (32, 32), (24, 24), (16, 16)]
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    base.save(output_path, format="ICO", sizes=sizes)
+    return output_path
+
+
 def _create_pil_hicon(active: bool) -> wintypes.HICON:
     size = 32
-    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
-    bg = (37, 99, 235, 255) if active else (100, 116, 139, 255)
-    draw.rounded_rectangle([2, 2, 29, 29], radius=7, fill=bg)
-    draw.rounded_rectangle([7, 8, 24, 21], radius=2, outline=(255, 255, 255, 255), width=2)
-    dot = (34, 197, 94, 255) if active else (245, 158, 11, 255)
-    draw.ellipse([20, 20, 30, 30], fill=dot, outline=(255, 255, 255, 255), width=1)
+    img = render_brand_icon(size, active=active)
 
     # Top-down 32bpp BGRA DIB for CreateDIBSection
     r, g, b, a = img.split()
@@ -367,6 +426,8 @@ class ClipCastTray:
         wc.cbSize = ctypes.sizeof(WNDCLASSEXW)
         wc.lpfnWndProc = self._wndproc_ref
         wc.hInstance = hinst
+        wc.hIcon = self._icon_on
+        wc.hIconSm = self._icon_on
         wc.lpszClassName = cls_name
         user32.RegisterClassExW(ctypes.byref(wc))
 

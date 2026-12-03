@@ -7,11 +7,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 DIST_EXE = ROOT / "ClipCast-PC.exe"
 APK_FILE = ROOT / "ClipCast.apk"
+ICON_FILE = ROOT / "clipcast.ico"
 
 
 def main() -> None:
     if not APK_FILE.exists():
         raise FileNotFoundError("Please run build_apk.py first so ClipCast.apk can be bundled.")
+
+    from tray_app import build_ico_file
+    build_ico_file(ICON_FILE, active=True)
+    print(f"Generated icon: {ICON_FILE} ({ICON_FILE.stat().st_size} bytes)")
 
     build_tmp = ROOT / "build"
     dist_tmp = ROOT / "dist"
@@ -27,8 +32,10 @@ def main() -> None:
         "--onefile",
         "--noconsole",
         "--name", "ClipCast-PC",
+        "--icon", str(ICON_FILE),
         "--add-data", f"{ROOT / 'index.html'};.",
         "--add-data", f"{APK_FILE};.",
+        "--add-data", f"{ICON_FILE};.",
         "--exclude-module", "numpy",
         "--exclude-module", "tkinter",
         "--exclude-module", "unittest",
